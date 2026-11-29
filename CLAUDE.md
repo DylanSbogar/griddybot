@@ -23,6 +23,8 @@ All env vars are read as static fields at startup (required for the Pi environme
 | `EXCHANGE_RATE_API_KEY` | YenService |
 | `POSTGRES_USERNAME` / `POSTGRES_PASSWORD` / `DATABASE_NAME` | application.yaml |
 | `CHANNEL_ID` | BotConfig (OzBargain deal posting + reminders) |
+| `ADVENT_MODEL` (optional) | AdventService (OpenRouter model for the Advent Calendar, default `minimax/minimax-m2.7`) |
+| `ADVENT_POST_CHANNEL_ID` (optional) | AdventService (where the Advent Calendar posts, default #actually-gtnh) |
 
 ## AI (OpenRouter)
 
@@ -31,6 +33,41 @@ All env vars are read as static fields at startup (required for the Pi environme
 - Uses tool calling — the model decides when to call `web_search` via the Google Custom Search JSON API (100 free queries/day)
 - Per-channel conversation history is kept in memory (resets on restart)
 - History auto-compacts at 21 messages: the first 20 are summarised by `meta-llama/llama-3.2-3b-instruct` and stored as a rolling summary injected as a system message on every request
+
+## GTNH Advent Calendar
+
+Every day in December at 9am Melbourne time (`Australia/Melbourne`, so daylight saving is handled), Griddy posts one
+quote from the GTNH server's history to #actually-gtnh.
+
+- `advent/AdventEngine` is the algorithm (random 100-message windows from #gtnh and #actually-gtnh -> the AI scores each
+  against `src/main/resources/advent-calendar/rubric.md` -> verify quotes -> rank the passes -> retry -> if nothing passes,
+  random pick from the top 3 below-the-bar candidates). It never posts; it returns the text.
+- `advent/AdventService` ties it to Discord and Postgres. `BotConfig` schedules it hourly 9am-8pm (a no-op once today is
+  posted) plus once at startup. December only. Uses OpenRouter (`OPENROUTER_API_KEY`, model `ADVENT_MODEL`).
+- Memory is in Postgres: `advent_posts` (unique post date, so never twice a day; also blocks repeating a moment) and
+  `advent_checked_windows` (windows already evaluated).
+- Logs: every step of a run is logged by `AdventService` at INFO (settings, each window, the AI's score/reason/quotes,
+  the decision, the final post, then a one-line summary), plus one startup line showing the config (post channel, model,
+  whether `OPENROUTER_API_KEY` is set). The log includes snippets of real chat. When nothing happens (not December,
+  before 9am Melbourne, already posted today) it logs at DEBUG only, so enable DEBUG for
+  `com.dylansbogar.griddybot.advent` to see why. If something goes wrong, look for:
+  - `OPENROUTER_API_KEY is not set` (ERROR): set the key on the Pi and restart.
+  - `AI call FAILED: OpenRouter error: ...`: bad key, no credit or wrong `ADVENT_MODEL`; it retries hourly until 8pm.
+  - `Channel <id> not found`: Griddy can't see a source channel (membership or permissions).
+  - `post channel <id> not found` / `failed to post` (ERROR): usually Griddy lacks Send Messages in #actually-gtnh. The
+    day is released, so the next hourly run retries.
+  - `nothing could be evaluated ... Will retry` (WARN): no window gave a usable verified quote; see the lines above it.
+  - `NO WINDOW MET THE BAR: RANDOM PICK FROM THE TOP N`: nothing scored 7+, so a top-3 below-the-bar quote was posted.
+    Normal on a quiet day.
+- To tune it locally: `scripts/debug-timecapsule.ps1` runs the same engine with every decision printed and nothing posted.
+  Its Anthropic backend is purely for the repo owner's own use (they have Anthropic API credits); the live bot uses OpenRouter.
+- The rubric file contains real server chat as calibration examples.
+- Posting is at most once a day, even across restarts and the hourly retries: the day is reserved in `advent_posts`
+  (unique post date) before the message is sent, and released if sending fails.
+- Tests (`src/test/.../advent`, run with `.\mvnw.cmd test "-Dtest=Advent*Test"`): the AI is mocked and chat is a fake
+  `ChatHistory`, so they need no Discord, AI key or Postgres (the repository tests use in-memory H2). The algorithm
+  reads chat through the `ChatHistory` interface (`JdaChatHistory` for Discord) so it can be tested.
+  `GriddybotApplicationTests.contextLoads` still needs the real environment (Postgres + `BOT_TOKEN`), as before.
 
 ## Message Triggers (MessageListener)
 
@@ -54,7 +91,7 @@ All env vars are read as static fields at startup (required for the Pi environme
 | `/yen` | AUD → JPY conversion rate |
 | `/remindme <date> <message>` | Set a reminder (checked daily at 9am) |
 | `/model <model_id>` | Switch the OpenRouter model at runtime |
-
 ## Database (PostgreSQL)
 
-Used for: daylists, daylist descriptions, emotes, exchange rates, reminders, OzBargain deal history (repost detection).
+Used for: daylists, daylist descriptions, emotes, exchange rates, reminders, OzBargain deal history (repost detection),
+GTNH Advent Calendar posts and checked windows.

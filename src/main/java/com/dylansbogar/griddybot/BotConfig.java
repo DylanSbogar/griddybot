@@ -1,5 +1,6 @@
 package com.dylansbogar.griddybot;
 
+import com.dylansbogar.griddybot.advent.AdventService;
 import com.dylansbogar.griddybot.commands.*;
 import com.dylansbogar.griddybot.entities.Reminder;
 import com.dylansbogar.griddybot.repositories.*;
@@ -11,8 +12,10 @@ import net.dv8tion.jda.api.JDABuilder;
 import net.dv8tion.jda.api.interactions.commands.OptionType;
 import net.dv8tion.jda.api.interactions.commands.build.Commands;
 import net.dv8tion.jda.api.requests.GatewayIntent;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 
 import java.time.Duration;
@@ -22,6 +25,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 @Configuration
 @RequiredArgsConstructor
@@ -42,6 +46,7 @@ public class BotConfig {
     private final OpenRouterService openRouterService;
     private final ConversationService conversationService;
     private final DailyService dailyService;
+    private final AdventService adventService;
 
     private JDA api;
 
@@ -141,6 +146,29 @@ public class BotConfig {
                     reminderRepo.deleteById(rem.getId());
                 }
             }
+        }
+    }
+
+    /**
+     * The GTNH Advent Calendar: 9am Melbourne time, December only. Melbourne's daylight saving is handled by the
+     * zone (December is AEDT). It runs hourly until 8pm as a retry (it does nothing once today is posted), and once
+     * at startup in case the bot was down at 9am. It runs off the scheduler thread because picking a quote takes
+     * minutes and would otherwise delay the other scheduled jobs.
+     */
+    @Scheduled(cron = "0 0 9-20 * * *", zone = "Australia/Melbourne")
+    public void postAdventCalendar() {
+        runAdventAsync();
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void catchUpAdventCalendar() {
+        adventService.logStartup();
+        runAdventAsync();
+    }
+
+    private void runAdventAsync() {
+        if (api != null) {
+            CompletableFuture.runAsync(() -> adventService.postToday(api));
         }
     }
 
