@@ -45,3 +45,6 @@ build/
 
 ### Claude (plan files, local settings) ###
 .claude/
+
+### Advent calendar debug: moments already posted (local memory)
+.timecapsule/
