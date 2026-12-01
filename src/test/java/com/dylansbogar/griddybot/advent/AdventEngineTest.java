@@ -247,11 +247,53 @@ class AdventEngineTest {
     void windowsOverlappingChatAlreadyCheckedOnAnEarlierDayAreNotEvaluated() throws Exception {
         memory.checked.add(new CheckedSpan("c1", START_OF_2024, END_OF_2024)); // all of 2024 already checked
         when(ai.evaluate(anyString())).thenReturn(call(9, 1, 2));
+        FakeChatHistory chat = FakeChatHistory.withChannels("c1");
 
-        AdventEngine.Outcome outcome = engine(FakeChatHistory.withChannels("c1"), settings(ONE_CHANNEL, 2, 3, 1)).run();
+        AdventEngine.Outcome outcome = engine(chat, settings(ONE_CHANNEL, 2, 3, 1)).run();
 
         assertThat(outcome).isNull();
         verify(ai, never()).evaluate(anyString()); // skipped before any AI call, so no cost
+        assertThat(chat.fetchedChannelIds()).isEmpty(); // and without even fetching the chat from Discord
+    }
+
+    @Test
+    void aWindowWhoseAiCallFailedIsNotRememberedAsCheckedSoALaterRunCanTryItAgain() throws Exception {
+        when(ai.evaluate(anyString())).thenThrow(new RuntimeException("Provider returned error"));
+
+        engine(FakeChatHistory.withChannels("c1"), settings(ONE_CHANNEL, 1, 3, 1)).run();
+
+        assertThat(memory.recordedChecked).isEmpty();
+    }
+
+    @Test
+    void aWindowThatWasEvaluatedIsRememberedEvenIfItDidNotMakeTheBar() throws Exception {
+        when(ai.evaluate(anyString())).thenReturn(call(3, 1, 2));
+
+        engine(FakeChatHistory.withChannels("c1"), settings(ONE_CHANNEL, 1, 3, 1)).run();
+
+        assertThat(memory.recordedChecked).hasSize(3);
+    }
+
+    @Test
+    void aWindowTooThinToBeWorthAnAiCallIsRememberedSoItIsNeverFetchedAgain() throws Exception {
+        engine(FakeChatHistory.withChannels("c1").messagesPerWindow(5), settings(ONE_CHANNEL, 1, 2, 1)).run();
+
+        assertThat(memory.recordedChecked).isNotEmpty();
+    }
+
+    @Test
+    void aModelThatNumberedItsQuotesWrongButQuotedRealWordsStillGetsPosted() throws Exception {
+        // The failure seen on 1 December: right words, but the # numbers swapped. Lines 11 and 12 say "line 11" and
+        // "line 12" (Cara and Dan).
+        when(ai.evaluate(anyString())).thenReturn(new AdventEvaluator.Call(new AdventEvaluator.Result(8, "funny",
+                "exchange", List.of(new AdventEvaluator.Quote(11, "line 12"), new AdventEvaluator.Quote(12, "line 11")),
+                12, "because", "none", false, ""), "{}", 1, 1, 1));
+
+        AdventEngine.Outcome outcome = engine(FakeChatHistory.withChannels("c1"), settings(ONE_CHANNEL, 1, 1, 1)).run();
+
+        assertThat(outcome).isNotNull();
+        assertThat(outcome.belowThreshold()).isFalse();
+        assertThat(outcome.text()).contains("> Cara: line 11\n> Dan: line 12\n"); // back in chat order
     }
 
     @Test

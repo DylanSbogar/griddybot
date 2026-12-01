@@ -6,6 +6,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.Instant;
 import java.util.UUID;
 
 /**
@@ -28,4 +29,11 @@ public class AdventCheckedWindow {
     /** First and last message of the window, in epoch milliseconds. */
     private long spanStart;
     private long spanEnd;
+
+    /**
+     * When the window was evaluated. Rows with no value are from before this column existed: the first run on
+     * 1 December 2026 saved windows even when the AI call had failed, so those rows don't mean "evaluated" and are
+     * ignored.
+     */
+    private Instant createdAt;
 }

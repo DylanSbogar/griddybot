@@ -109,8 +109,8 @@ public class AdventEngine {
     /** A channel to draw windows from, with the part of its history that is in range (channel creation / year). */
     private record Source(ChatHistory.Channel channel, OffsetDateTime start, OffsetDateTime end) {}
 
-    private record Window(int attempt, int number, String channelName, OffsetDateTime pivot, List<Line> lines,
-                          String transcript) {
+    private record Window(int attempt, int number, String channelId, String channelName, OffsetDateTime pivot,
+                          long firstMillis, long lastMillis, List<Line> lines, String transcript) {
         String label() {
             return "attempt " + attempt + " / window " + number + " #" + channelName + " (pivot " + pivot.format(FMT) + ")";
         }
@@ -328,6 +328,19 @@ public class AdventEngine {
             pivot = OffsetDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneOffset.UTC);
             t("\n[window " + number + "] #" + channel.name() + ", pivot " + pivot.format(FMT));
 
+            // A pivot that is already inside chat we have checked can't give a new window, so re-roll without
+            // spending a Discord request on it.
+            if (insideKnownSpan(channel.id(), ms)) {
+                if (rerolls >= MAX_REROLLS) {
+                    t("  still inside already-checked chat after " + MAX_REROLLS
+                            + " re-rolls: this range looks used up, skipping this window");
+                    return null;
+                }
+                rerolls++;
+                t("  pivot is inside chat already checked, re-rolling without fetching (" + rerolls + "/" + MAX_REROLLS + ")");
+                continue;
+            }
+
             t0 = System.currentTimeMillis();
             raw = history.around(channel.id(), ms); // oldest first
             totalFetched += raw.size();
@@ -344,11 +357,13 @@ public class AdventEngine {
             t("  overlaps a window already checked (this run or earlier days) or a posted moment, re-rolling pivot ("
                     + rerolls + "/" + MAX_REROLLS + ")");
         }
+        long first = 0, last = 0;
         if (!raw.isEmpty()) {
-            long first = raw.get(0).time().toInstant().toEpochMilli();
-            long last = raw.get(raw.size() - 1).time().toInstant().toEpochMilli();
+            first = raw.get(0).time().toInstant().toEpochMilli();
+            last = raw.get(raw.size() - 1).time().toInstant().toEpochMilli();
+            // Remember it for the rest of this run. It is only saved to the memory once it has actually been
+            // evaluated (or found too thin to be worth it), so a window whose AI call failed is not lost for later.
             fetchedSpans.computeIfAbsent(channel.id(), k -> new ArrayList<>()).add(new long[]{first, last});
-            memory.recordChecked(channel.id(), first, last);
         }
 
         // Filter: drop bots, system messages (joins, pins...) and messages with no text and no attachments.
@@ -369,10 +384,10 @@ public class AdventEngine {
         long authors = lines.stream().map(l -> l.msg().authorId()).distinct().count();
         String span = "n/a";
         if (!raw.isEmpty()) {
-            OffsetDateTime first = raw.get(0).time();
-            OffsetDateTime last = raw.get(raw.size() - 1).time();
-            double hours = (last.toEpochSecond() - first.toEpochSecond()) / 3600.0;
-            span = first.format(FMT) + " -> " + last.format(FMT) + String.format(" (%.1fh)", hours);
+            OffsetDateTime firstTime = raw.get(0).time();
+            OffsetDateTime lastTime = raw.get(raw.size() - 1).time();
+            double hours = (lastTime.toEpochSecond() - firstTime.toEpochSecond()) / 3600.0;
+            span = firstTime.format(FMT) + " -> " + lastTime.format(FMT) + String.format(" (%.1fh)", hours);
         }
         t("  fetched " + raw.size() + " in " + (System.currentTimeMillis() - t0) + "ms | usable "
                 + lines.size() + " (dropped: bots " + bots + ", system " + system + ", empty " + empty + ") | "
@@ -381,16 +396,25 @@ public class AdventEngine {
 
         if (lines.size() < MIN_USABLE_MESSAGES) {
             t("  SKIP: only " + lines.size() + " usable messages (< " + MIN_USABLE_MESSAGES + "), not worth an AI call.");
+            if (!raw.isEmpty()) memory.recordChecked(channel.id(), first, last); // nothing there, so never look again
             return null;
         }
 
-        Window window = new Window(attempt, number, channel.name(), pivot, lines, buildTranscript(lines));
+        Window window = new Window(attempt, number, channel.id(), channel.name(), pivot, first, last, lines,
+                buildTranscript(lines));
         if (s.showRaw()) {
             t("  --- transcript sent to the model ---\n" + window.transcript() + "\n  --- end transcript ---");
         } else {
             t("  preview: " + preview(lines.get(0)) + "  ...  " + preview(lines.get(lines.size() - 1)));
         }
         return window;
+    }
+
+    private boolean insideKnownSpan(String channelId, long millis) {
+        for (long[] span : fetchedSpans.getOrDefault(channelId, List.of())) {
+            if (millis >= span[0] && millis <= span[1]) return true;
+        }
+        return false;
     }
 
     private boolean overlapsEarlierWindow(String channelId, List<ChatMessage> raw) {
@@ -441,7 +465,16 @@ public class AdventEngine {
         totalCompletionTokens += call.completionTokens();
         totalAiMillis += call.millis();
 
-        Result r = call.result();
+        // The AI answered, so this chat has now been evaluated: remember it so later days don't check it again.
+        memory.recordChecked(window.channelId(), window.firstMillis(), window.lastMillis());
+
+        // A model sometimes swaps or shifts the # numbers while quoting real words; point each quote at the message
+        // that really says it. Made-up text is left alone and still fails verification below.
+        List<String> lineTexts = window.lines().stream().map(Line::text).toList();
+        Result r = AdventEvaluator.repair(call.result(), lineTexts);
+        if (!r.quotes().equals(call.result().quotes())) {
+            t("  note: the model mis-numbered some quotes; matched them to the messages that really say them");
+        }
         t("  <- " + call.millis() + "ms, " + call.promptTokens() + " prompt + "
                 + call.completionTokens() + " completion tokens");
         if (s.showRaw()) {
@@ -459,7 +492,7 @@ public class AdventEngine {
         }
         if (r.safetyFlag()) t("  SAFETY FLAG: " + r.safetyNote());
 
-        List<String> problems = AdventEvaluator.verify(r, window.lines().stream().map(Line::text).toList());
+        List<String> problems = AdventEvaluator.verify(r, lineTexts);
         t("  verification: " + (problems.isEmpty() ? "OK, all quotes are verbatim" : "FAILED"));
         problems.forEach(p -> t("    - " + p));
 

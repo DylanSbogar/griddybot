@@ -32,13 +32,17 @@ public class DbAdventMemory implements AdventMemory {
     @Override
     public List<CheckedSpan> checked() {
         return checkedRepo.findAll().stream()
+                // Rows without a createdAt are legacy rows from the first run, which saved windows whose AI call had
+                // failed. They were never really evaluated, so they must not block those windows.
+                .filter(c -> c.getCreatedAt() != null)
                 .map(c -> new CheckedSpan(c.getChannelId(), c.getSpanStart(), c.getSpanEnd()))
                 .toList();
     }
 
     @Override
     public void recordChecked(String channelId, long first, long last) {
-        checkedRepo.save(AdventCheckedWindow.builder().channelId(channelId).spanStart(first).spanEnd(last).build());
+        checkedRepo.save(AdventCheckedWindow.builder().channelId(channelId).spanStart(first).spanEnd(last)
+                .createdAt(Instant.now()).build());
     }
 
     @Override
