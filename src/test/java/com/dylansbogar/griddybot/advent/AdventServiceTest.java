@@ -58,6 +58,8 @@ class AdventServiceTest {
     void discordAcceptsMessages() {
         when(jda.getTextChannelById(AdventService.POST_CHANNEL_ID)).thenReturn(channel);
         when(channel.sendMessage(any(CharSequence.class))).thenReturn(sendAction);
+        when(channel.canTalk()).thenReturn(true);
+        when(channel.getName()).thenReturn("actually-gtnh");
         doReturn(mock(Message.class)).when(sendAction).complete();
     }
 
@@ -200,12 +202,26 @@ class AdventServiceTest {
     }
 
     @Test
-    void ifThePostChannelIsMissingNothingIsReserved() {
+    void ifThePostChannelIsMissingNothingIsPickedOrReserved() {
         when(jda.getTextChannelById(AdventService.POST_CHANNEL_ID)).thenReturn(null);
 
         serviceAt(DEC_1_9AM_MELBOURNE).postToday(jda);
 
         verify(postRepo, never()).save(any(AdventPost.class));
+        assertThat(engineRuns).hasValue(0); // and no AI calls were spent on picking a quote
+    }
+
+    @Test
+    void ifGriddyCannotSendMessagesThereNoAiCallsAreSpentPickingAQuote() {
+        // The check happens first, so a missing Send Messages permission is reported straight away instead of after
+        // all the work of picking a quote.
+        when(channel.canTalk()).thenReturn(false);
+
+        serviceAt(DEC_1_9AM_MELBOURNE).postToday(jda);
+
+        assertThat(engineRuns).hasValue(0);
+        verify(postRepo, never()).save(any(AdventPost.class));
+        verify(channel, never()).sendMessage(any(CharSequence.class));
     }
 
     @Test
@@ -226,6 +242,96 @@ class AdventServiceTest {
 
         verify(sendAction).setSuppressEmbeds(true);
         verify(sendAction).setAllowedMentions(List.of());
+    }
+
+    // ---- not retrying forever -----------------------------------------------------------------------------------
+
+    @Test
+    void itStopsRetryingForTheDayAfterFourFailedRuns() {
+        AdventService service = serviceAt(DEC_1_9AM_MELBOURNE, (j, day, memory) -> {
+            engineRuns.incrementAndGet();
+            return null; // nothing could be evaluated, e.g. the AI is down
+        });
+
+        for (int hour = 0; hour < 12; hour++) service.postToday(jda); // the hourly job from 9am to 8pm
+
+        assertThat(engineRuns).hasValue(AdventService.MAX_FAILED_RUNS_PER_DAY);
+        verify(channel, never()).sendMessage(any(CharSequence.class));
+    }
+
+    @Test
+    void aRunThatErrorsCountsAsFailedToo() {
+        AdventService service = serviceAt(DEC_1_9AM_MELBOURNE, (j, day, memory) -> {
+            engineRuns.incrementAndGet();
+            throw new IllegalStateException("boom");
+        });
+
+        for (int i = 0; i < 10; i++) service.postToday(jda);
+
+        assertThat(engineRuns).hasValue(AdventService.MAX_FAILED_RUNS_PER_DAY);
+    }
+
+    @Test
+    void aFailedRunDoesNotStopALaterRunFromPostingBeforeTheLimit() {
+        AtomicInteger runs = new AtomicInteger();
+        AdventService service = serviceAt(DEC_1_9AM_MELBOURNE, (j, day, memory) -> {
+            runs.incrementAndGet();
+            return runs.get() < 3 ? null : outcome; // fails twice, then works
+        });
+
+        service.postToday(jda);
+        service.postToday(jda);
+        service.postToday(jda);
+
+        verify(channel, times(1)).sendMessage(outcome.text());
+    }
+
+    @Test
+    void permissionProblemsDoNotUseUpTheRetriesBecauseNoAiCallsWereSpent() {
+        when(channel.canTalk()).thenReturn(false);
+        AdventService service = serviceAt(DEC_1_9AM_MELBOURNE);
+        for (int i = 0; i < 8; i++) service.postToday(jda);
+        assertThat(engineRuns).hasValue(0);
+
+        when(channel.canTalk()).thenReturn(true); // the permission is fixed
+        service.postToday(jda);
+
+        verify(channel).sendMessage(outcome.text()); // and it still gets its full set of tries
+    }
+
+    @Test
+    void aNewDayStartsWithAFreshSetOfTries() {
+        java.util.concurrent.atomic.AtomicReference<Instant> now = new java.util.concurrent.atomic.AtomicReference<>(DEC_1_9AM_MELBOURNE);
+        Clock movingClock = new Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return AdventEngine.MELBOURNE;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return now.get();
+            }
+        };
+        AtomicBoolean aiWorks = new AtomicBoolean(false);
+        AdventService service = new AdventService(postRepo, checkedRepo, movingClock, (j, day, memory) -> {
+            engineRuns.incrementAndGet();
+            return aiWorks.get() ? outcome : null;
+        });
+
+        for (int i = 0; i < 6; i++) service.postToday(jda); // day 1 gives up after its tries
+        assertThat(engineRuns).hasValue(AdventService.MAX_FAILED_RUNS_PER_DAY);
+
+        now.set(DEC_1_9AM_MELBOURNE.plusSeconds(24 * 3600)); // 9am on 2 December
+        aiWorks.set(true);
+        service.postToday(jda);
+
+        verify(channel).sendMessage(outcome.text());
     }
 
     // ---- the log -----------------------------------------------------------------------------------------------

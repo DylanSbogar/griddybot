@@ -23,7 +23,7 @@ All env vars are read as static fields at startup (required for the Pi environme
 | `EXCHANGE_RATE_API_KEY` | YenService |
 | `POSTGRES_USERNAME` / `POSTGRES_PASSWORD` / `DATABASE_NAME` | application.yaml |
 | `CHANNEL_ID` | BotConfig (OzBargain deal posting + reminders) |
-| `ADVENT_MODEL` (optional) | AdventService (OpenRouter model for the Advent Calendar, default `minimax/minimax-m2.7`) |
+| `ADVENT_MODEL` (optional) | AdventService (OpenRouter model for the Advent Calendar, default `anthropic/claude-haiku-5.5`) |
 | `ADVENT_POST_CHANNEL_ID` (optional) | AdventService (where the Advent Calendar posts, default #actually-gtnh) |
 
 ## AI (OpenRouter)
@@ -52,11 +52,17 @@ quote from the GTNH server's history to #actually-gtnh.
   before 9am Melbourne, already posted today) it logs at DEBUG only, so enable DEBUG for
   `com.dylansbogar.griddybot.advent` to see why. If something goes wrong, look for:
   - `OPENROUTER_API_KEY is not set` (ERROR): set the key on the Pi and restart.
-  - `AI call FAILED: OpenRouter error: ...`: bad key, no credit or wrong `ADVENT_MODEL`; it retries hourly until 8pm.
+  - `AI call FAILED: OpenRouter error (HTTP n): ... [code ..] [provider ..] [upstream: ..]`: the message now includes the
+    provider's own reason. Transient errors are retried 3 times with a growing pause; bad key / no credit (401/402/403)
+    aren't. A window whose AI call failed is not marked as checked, so the hourly run tries it again.
   - `Channel <id> not found`: Griddy can't see a source channel (membership or permissions).
   - `post channel <id> not found` / `failed to post` (ERROR): usually Griddy lacks Send Messages in #actually-gtnh. The
     day is released, so the next hourly run retries.
-  - `nothing could be evaluated ... Will retry` (WARN): no window gave a usable verified quote; see the lines above it.
+  - `nothing could be evaluated ... (failed run n of 4)` (WARN): no window gave a usable verified quote; see the lines
+    above it. It retries at the next hourly run, but after 4 failed runs in a day it logs `GIVING UP for today` (ERROR)
+    and stops until the bot restarts (the count is in memory), so a broken key can't keep spending calls.
+  - `Griddy can't send messages in #...` / `post channel ... not found` (ERROR): checked before any AI call is spent, and
+    these don't use up the day's tries.
   - `NO WINDOW MET THE BAR: RANDOM PICK FROM THE TOP N`: nothing scored 7+, so a top-3 below-the-bar quote was posted.
     Normal on a quiet day.
 - To tune it locally: `scripts/debug-timecapsule.ps1` runs the same engine with every decision printed and nothing posted.

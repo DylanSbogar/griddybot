@@ -96,6 +96,21 @@ class AdventPersistenceTest {
     }
 
     @Test
+    void checkedWindowsSavedByTheFirstRunAreIgnoredBecauseTheyWereNeverReallyEvaluated() {
+        // The first run on 1 December saved windows even when the AI call failed. Those rows have no createdAt.
+        checkedRepo.saveAndFlush(com.dylansbogar.griddybot.entities.AdventCheckedWindow.builder()
+                .channelId("c1").spanStart(100).spanEnd(200).build());
+        DbAdventMemory memory = new DbAdventMemory(postRepo, checkedRepo, DEC_1);
+
+        assertThat(memory.checked()).isEmpty(); // so those windows can be tried again
+
+        memory.recordChecked("c1", 300, 400);
+        checkedRepo.flush();
+
+        assertThat(memory.checked()).containsExactly(new CheckedSpan("c1", 300, 400)); // new rows count
+    }
+
+    @Test
     void recordingAPostStoresTodaysDateSoARestartKnowsItWasPosted() {
         new DbAdventMemory(postRepo, checkedRepo, DEC_1)
                 .recordPosted(new PostedMoment("c1", 1_000, 2_000, "https://discord.com/x"));

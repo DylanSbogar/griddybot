@@ -19,7 +19,7 @@ import java.util.List;
  */
 public class TimeCapsuleDebug {
 
-    private static final String DEFAULT_OPENROUTER_MODEL = "minimax/minimax-m2.7";
+    private static final String DEFAULT_OPENROUTER_MODEL = "anthropic/claude-haiku-5.5"; // same default as the live bot
     // Anthropic-specific default, purely for the personal use of the developer who has Anthropic API credits.
     private static final String DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5";
 

@@ -15,6 +15,8 @@ import java.time.LocalDate;
 import java.time.Month;
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -34,8 +36,13 @@ import java.util.function.Consumer;
 @Service
 public class AdventService {
     private static final String OPENROUTER_API_KEY = System.getenv("OPENROUTER_API_KEY");
-    /** The AI model. The rubric was tuned on Claude Haiku 5.5; other models may score a little differently. */
-    private static final String MODEL = env("ADVENT_MODEL", "minimax/minimax-m2.7");
+    /**
+     * The AI model, through OpenRouter. The rubric was tuned on Claude Haiku 5.5, so that is the default (it is also
+     * cheaper than minimax-m2.7 on OpenRouter). minimax-m2.7 has a single upstream provider (Groq), so a hiccup there
+     * with no fallback surfaced as "Provider returned error" and the first run on 1 December failed. Other models
+     * may score a little differently.
+     */
+    private static final String MODEL = env("ADVENT_MODEL", "anthropic/claude-haiku-5.5");
     /** Where the daily post goes. Defaults to #actually-gtnh; override to test somewhere else. */
     static final String POST_CHANNEL_ID = env("ADVENT_POST_CHANNEL_ID", "1522585815740321914");
 
@@ -56,6 +63,14 @@ public class AdventService {
     private final EngineRunner engineRunner;
 
     private final AtomicBoolean running = new AtomicBoolean(false);
+
+    /**
+     * Runs that picked nothing, per day. It retries hourly, but not forever: after MAX_FAILED_RUNS_PER_DAY it stops for
+     * the day, so a broken AI key or provider can't keep spending calls until 8pm, or on every restart loop. Kept in
+     * memory, so restarting the bot gives it a fresh set of tries once someone has fixed the cause.
+     */
+    static final int MAX_FAILED_RUNS_PER_DAY = 4;
+    private final Map<LocalDate, Integer> failedRuns = new ConcurrentHashMap<>();
 
     @Autowired
     public AdventService(AdventPostRepository postRepo, AdventCheckedWindowRepository checkedRepo) {
@@ -109,6 +124,11 @@ public class AdventService {
             log.debug("Advent Calendar: {} is already posted, nothing to do.", today);
             return;
         }
+        if (failedRuns.getOrDefault(today, 0) >= MAX_FAILED_RUNS_PER_DAY) {
+            log.debug("Advent Calendar: gave up for {} after {} failed runs, not trying again until a restart.", today,
+                    MAX_FAILED_RUNS_PER_DAY);
+            return;
+        }
         if (!running.compareAndSet(false, true)) { // a run is already in progress
             log.debug("Advent Calendar: a run is already in progress, skipping this tick.");
             return;
@@ -117,19 +137,28 @@ public class AdventService {
         try {
             if (postRepo.existsByPostDate(today)) return;
 
-            int day = today.getDayOfMonth();
-            log.info("Advent Calendar: picking the post for December {} (history year {})", day,
-                    AdventEngine.yearForDay(day));
-            AdventMemory memory = new DbAdventMemory(postRepo, checkedRepo, today);
-            AdventEngine.Outcome outcome = engineRunner.run(jda, day, memory);
-            if (outcome == null) {
-                log.warn("Advent Calendar: nothing could be evaluated, so nothing was posted today. Will retry.");
+            // Check we can actually post BEFORE spending any AI calls on picking a quote. A missing channel or a
+            // missing Send Messages permission would otherwise only show up after all the work was done.
+            jda.awaitReady();
+            TextChannel channel = jda.getTextChannelById(POST_CHANNEL_ID);
+            if (channel == null) {
+                log.error("Advent Calendar: post channel {} not found (is Griddy in that server and can it see the "
+                        + "channel?), so nothing was picked or posted. Check ADVENT_POST_CHANNEL_ID.", POST_CHANNEL_ID);
+                return;
+            }
+            if (!channel.canTalk()) {
+                log.error("Advent Calendar: Griddy can't send messages in #{} ({}). It needs View Channel and Send "
+                        + "Messages there, so nothing was picked or posted.", channel.getName(), POST_CHANNEL_ID);
                 return;
             }
 
-            TextChannel channel = jda.getTextChannelById(POST_CHANNEL_ID);
-            if (channel == null) {
-                log.error("Advent Calendar: post channel {} not found, nothing was posted.", POST_CHANNEL_ID);
+            int day = today.getDayOfMonth();
+            log.info("Advent Calendar: picking the post for December {} (history year {}), to be posted in #{} ({})",
+                    day, AdventEngine.yearForDay(day), channel.getName(), POST_CHANNEL_ID);
+            AdventMemory memory = new DbAdventMemory(postRepo, checkedRepo, today);
+            AdventEngine.Outcome outcome = engineRunner.run(jda, day, memory);
+            if (outcome == null) {
+                recordFailedRun(today, "nothing could be evaluated, so nothing was posted");
                 return;
             }
 
@@ -157,8 +186,21 @@ public class AdventService {
             Thread.currentThread().interrupt();
         } catch (Exception e) {
             log.error("Advent Calendar: failed to post", e);
+            recordFailedRun(today, "the run failed with " + e.getClass().getSimpleName());
         } finally {
             running.set(false);
+        }
+    }
+
+    /** Counts a run that posted nothing, and says clearly when it has used up the day's tries. */
+    private void recordFailedRun(LocalDate today, String why) {
+        int failures = failedRuns.merge(today, 1, Integer::sum);
+        if (failures >= MAX_FAILED_RUNS_PER_DAY) {
+            log.error("Advent Calendar: {} (failed run {} of {}). GIVING UP for today: it will not try again until the "
+                    + "bot restarts. Fix the cause shown above first.", why, failures, MAX_FAILED_RUNS_PER_DAY);
+        } else {
+            log.warn("Advent Calendar: {} (failed run {} of {}). Will retry at the next hourly run.", why, failures,
+                    MAX_FAILED_RUNS_PER_DAY);
         }
     }
 

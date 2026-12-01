@@ -150,11 +150,66 @@ public class AdventEvaluator {
         return d == Math.floor(d) ? String.valueOf((long) d) : String.valueOf(d);
     }
 
-    private record Raw(String text, int promptTokens, int completionTokens, long millis) {}
+    record Raw(String text, int promptTokens, int completionTokens, long millis) {}
 
-    /** One plain system+user completion on whichever backend is configured. */
+    /** How many times a failing AI call is tried before giving up, and the pause before each retry (grows). */
+    private static final int MAX_AI_ATTEMPTS = 3;
+    private static final long RETRY_PAUSE_MS = 2_000;
+
+    /**
+     * A failure worth trying again: the provider had a hiccup ("Provider returned error"), was rate limited, or the
+     * network dropped. Bad keys, no credit and no access are not retryable, since trying again can't fix them.
+     */
+    static class RetryableAiException extends RuntimeException {
+        RetryableAiException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /** One plain system+user completion on whichever backend is configured, retried on transient failures. */
     private Raw complete(String system, String user) throws Exception {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return callOnce(system, user);
+            } catch (RetryableAiException | java.io.IOException e) {
+                if (attempt >= MAX_AI_ATTEMPTS) throw e;
+                pause(RETRY_PAUSE_MS * attempt);
+            }
+        }
+    }
+
+    /** A single attempt. Package-private so tests can replace the network call. */
+    Raw callOnce(String system, String user) throws Exception {
         return backend == Backend.ANTHROPIC ? callAnthropic(system, user) : callOpenRouter(system, user);
+    }
+
+    /** Waits between retries. Package-private so tests don't have to sleep. */
+    void pause(long millis) throws InterruptedException {
+        Thread.sleep(millis);
+    }
+
+    /**
+     * Builds the exception for an error body, including everything the provider told us (the status, its error code
+     * and the upstream provider's own message), because "Provider returned error" alone doesn't say what went wrong.
+     */
+    static RuntimeException aiError(String who, int httpStatus, JSONObject err) {
+        StringBuilder msg = new StringBuilder(who + " error (HTTP " + httpStatus + "): " + err.optString("message", "unknown"));
+        Object code = err.opt("code");
+        if (code != null) msg.append(" [code ").append(code).append(']');
+        JSONObject meta = err.optJSONObject("metadata");
+        if (meta != null) {
+            String provider = meta.optString("provider_name", "");
+            if (!provider.isEmpty()) msg.append(" [provider ").append(provider).append(']');
+            Object raw = meta.opt("raw");
+            if (raw != null) {
+                String text = String.valueOf(raw);
+                msg.append(" [upstream: ").append(text.length() > 300 ? text.substring(0, 300) + "..." : text).append(']');
+            }
+        }
+        int numericCode = err.optInt("code", httpStatus);
+        boolean fatal = httpStatus == 401 || httpStatus == 402 || httpStatus == 403
+                || numericCode == 401 || numericCode == 402 || numericCode == 403;
+        return fatal ? new RuntimeException(msg.toString()) : new RetryableAiException(msg.toString(), null);
     }
 
     public Call evaluate(String transcript) throws Exception {
@@ -218,8 +273,7 @@ public class AdventEvaluator {
 
         JSONObject json = new JSONObject(response.body());
         if (json.has("error")) {
-            throw new RuntimeException("Anthropic error (HTTP " + response.statusCode() + "): "
-                    + json.getJSONObject("error").optString("message", "unknown"));
+            throw aiError("Anthropic", response.statusCode(), json.getJSONObject("error"));
         }
         StringBuilder text = new StringBuilder();
         JSONArray blocks = json.optJSONArray("content");
@@ -241,6 +295,9 @@ public class AdventEvaluator {
     private Raw callOpenRouter(String system, String user) throws Exception {
         JSONObject body = new JSONObject()
                 .put("model", model)
+                // Cap the answer. Without a cap some providers reserve the model's whole output limit for the
+                // request and reject it; 4000 leaves room for a reasoning model's thinking plus our short JSON.
+                .put("max_tokens", 4000)
                 .put("messages", new JSONArray()
                         .put(new JSONObject().put("role", "system").put("content", system))
                         .put(new JSONObject().put("role", "user").put("content", user)));
@@ -259,7 +316,7 @@ public class AdventEvaluator {
 
         JSONObject json = new JSONObject(response.body());
         if (json.has("error")) {
-            throw new RuntimeException("OpenRouter error: " + json.getJSONObject("error").optString("message", "unknown"));
+            throw aiError("OpenRouter", response.statusCode(), json.getJSONObject("error"));
         }
         JSONObject message = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
         String content = message.optString("content", null);
@@ -332,6 +389,34 @@ public class AdventEvaluator {
             problems.add("link_idx #" + r.linkIdx() + " doesn't exist");
         }
         return problems;
+    }
+
+    /**
+     * Fixes a model that numbered its quotes wrongly but quoted real words. Models sometimes swap or shift the #
+     * numbers while the text is still exactly what someone said. For each quote whose text is NOT in the message it
+     * points at, this looks for the message that really contains that text (nearest to the number it gave) and
+     * points the quote there. The text itself is never changed, so a made-up quote still fails verification. The
+     * quotes are then put in chronological order, and exact duplicates dropped.
+     */
+    public static Result repair(Result r, List<String> lineTexts) {
+        List<Quote> fixed = new ArrayList<>();
+        for (Quote q : r.quotes()) {
+            String claimed = normalise(q.text());
+            boolean inPlace = q.idx() >= 1 && q.idx() <= lineTexts.size()
+                    && !claimed.isEmpty() && normalise(lineTexts.get(q.idx() - 1)).contains(claimed);
+            if (!inPlace && !claimed.isEmpty()) {
+                int best = -1;
+                for (int i = 1; i <= lineTexts.size(); i++) {
+                    if (!normalise(lineTexts.get(i - 1)).contains(claimed)) continue;
+                    if (best == -1 || Math.abs(i - q.idx()) < Math.abs(best - q.idx())) best = i;
+                }
+                if (best != -1) q = new Quote(best, q.text());
+            }
+            if (!fixed.contains(q)) fixed.add(q);
+        }
+        fixed.sort(java.util.Comparator.comparingInt(Quote::idx));
+        return new Result(r.score(), r.category(), r.format(), fixed, r.linkIdx(), r.reason(), r.cutOff(),
+                r.safetyFlag(), r.safetyNote());
     }
 
     private static String normalise(String s) {
