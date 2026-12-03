@@ -33,7 +33,7 @@ All env vars are read as static fields at startup (required for the Pi environme
 - Mention the bot (`@griddybot <prompt>`) to send a prompt
 - Uses tool calling — the model decides when to call `web_search` via the Google Custom Search JSON API (100 free queries/day)
 - Per-channel conversation history is kept in memory (resets on restart)
-- History auto-compacts at 21 messages: the first 20 are summarised by `meta-llama/llama-3.2-3b-instruct` and stored as a rolling summary injected as a system message on every request
+- History auto-compacts at 21 messages: the first 20 are summarised by `deepseek/deepseek-v4.1-flash` and stored as a rolling summary injected as a system message on every request
 
 ## GTNH Advent Calendar
 

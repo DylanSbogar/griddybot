@@ -15,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class ConversationService {
-    public static final String SUMMARY_MODEL = "meta-llama/llama-3.2-3b-instruct";
+    public static final String SUMMARY_MODEL = "deepseek/deepseek-v4.1-flash";
     private static final String API_URL = "https://openrouter.ai/api/v1/chat/completions";
     private static final String API_KEY = System.getenv("OPENROUTER_API_KEY");
 

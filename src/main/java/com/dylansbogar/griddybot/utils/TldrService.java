@@ -10,7 +10,7 @@ import java.util.Optional;
 @Service
 @RequiredArgsConstructor
 public class TldrService {
-    public static final String DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash";
+    public static final String DEFAULT_MODEL = ConversationService.SUMMARY_MODEL;
 
     private static final int MAX_SUMMARY_CHARS = 3700;
     private static final int MAX_QUERY_CHARS = 500;
