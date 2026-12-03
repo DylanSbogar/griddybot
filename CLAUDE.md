@@ -25,7 +25,7 @@ All env vars are read as static fields at startup (required for the Pi environme
 | `CHANNEL_ID` | BotConfig (OzBargain deal posting + reminders) |
 | `ADVENT_MODEL` (optional) | AdventService (OpenRouter model for the Advent Calendar, default `anthropic/claude-haiku-5.5`) |
 | `ADVENT_POST_CHANNEL_ID` (optional) | AdventService (where the Advent Calendar posts, default #actually-gtnh) |
-| `TLDR_MODEL` (optional) | TldrService (OpenRouter model for `/tldr`, default `meta-llama/llama-3.2-3b-instruct`) |
+| `TLDR_MODEL` (optional) | TldrService (OpenRouter model for `/tldr`, default `deepseek/deepseek-v4.1-flash`) |
 
 ## AI (OpenRouter)
 
@@ -98,7 +98,7 @@ quote from the GTNH server's history to #actually-gtnh.
 | `/yen` | AUD → JPY conversion rate |
 | `/remindme <date> <message>` | Set a reminder (checked daily at 9am) |
 | `/model <model_id>` | Switch the OpenRouter model at runtime |
-| `/tldr <content>` | Summarize a URL (Twitter/X, YouTube, articles) or pasted text |
+| `/tldr <content> [query]` | Summarize a URL (Twitter/X, YouTube, articles) or pasted text, optionally guided by a query |
 ## Database (PostgreSQL)
 
 Used for: daylists, daylist descriptions, emotes, exchange rates, reminders, OzBargain deal history (repost detection),

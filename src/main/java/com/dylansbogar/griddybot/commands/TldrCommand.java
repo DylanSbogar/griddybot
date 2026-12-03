@@ -58,17 +58,20 @@ public class TldrCommand extends ListenerAdapter {
         String content = event.getOption("content") != null
                 ? event.getOption("content").getAsString()
                 : "";
+        String query = event.getOption("query") != null
+                ? event.getOption("query").getAsString()
+                : null;
         String requesterName = event.getUser().getEffectiveName();
 
         event.deferReply().queue(
-                hook -> executor.execute(() -> handle(hook, content, requesterName)),
+                hook -> executor.execute(() -> handle(hook, content, query, requesterName)),
                 err -> log.warn("Failed to defer /tldr reply: {}", err.getMessage())
         );
     }
 
-    private void handle(InteractionHook hook, String content, String requesterName) {
+    private void handle(InteractionHook hook, String content, String query, String requesterName) {
         try {
-            TldrService.TldrResult result = tldrService.summarize(content);
+            TldrService.TldrResult result = tldrService.summarize(content, query);
             MessageEmbed embed = buildEmbed(result, requesterName);
             hook.sendMessageEmbeds(embed).queue(
                     null,
@@ -119,7 +122,11 @@ public class TldrCommand extends ListenerAdapter {
             embed.setTitle(title);
         }
 
-        embed.setDescription(truncate(result.summary(), MessageEmbed.DESCRIPTION_MAX_LENGTH));
+        String description = result.summary();
+        if (result.query() != null && !result.query().isBlank()) {
+            description = "> *" + result.query() + "*\n\n" + description;
+        }
+        embed.setDescription(truncate(description, MessageEmbed.DESCRIPTION_MAX_LENGTH));
 
         String validThumbUrl = ContentExtractorService.validHttpUrl(result.thumbnailUrl());
         if (validThumbUrl != null) {

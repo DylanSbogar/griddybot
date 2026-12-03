@@ -10,7 +10,10 @@ import java.util.Optional;
 @Service
 @RequiredArgsConstructor
 public class TldrService {
-    private static final int MAX_SUMMARY_CHARS = 3900;
+    public static final String DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash";
+
+    private static final int MAX_SUMMARY_CHARS = 3700;
+    private static final int MAX_QUERY_CHARS = 500;
     private static final int MAX_ERROR_DETAIL_CHARS = 200;
     private static final String TLDR_MODEL = resolveModel(System.getenv("TLDR_MODEL"));
 
@@ -31,7 +34,8 @@ public class TldrService {
             String sourceUrl,
             String thumbnailUrl,
             ContentExtractorService.SourceKind sourceKind,
-            boolean link
+            boolean link,
+            String query
     ) {
         public boolean twitter() {
             return sourceKind == ContentExtractorService.SourceKind.TWITTER;
@@ -48,15 +52,35 @@ public class TldrService {
 
     static String resolveModel(String configured) {
         return (configured == null || configured.isBlank())
-                ? ConversationService.SUMMARY_MODEL
+                ? DEFAULT_MODEL
                 : configured.trim();
     }
 
+    static String buildSystemPrompt(String query) {
+        if (query == null || query.isBlank()) {
+            return SYSTEM_PROMPT;
+        }
+        return """
+                You are a concise TL;DR assistant for a Discord server.
+                Answer or summarize the provided content following the user's specific request below.
+                Be accurate, direct, and skip fluff or preamble like "Here is a summary:".
+                Unless the user asks for a different format (such as a single sentence), use short "- " bullet points.
+                Keep the total response under 1500 characters.
+
+                User's request: %s
+                """.formatted(query);
+    }
+
     public TldrResult summarize(String rawInput) {
+        return summarize(rawInput, null);
+    }
+
+    public TldrResult summarize(String rawInput, String rawQuery) {
         if (rawInput == null || rawInput.isBlank()) {
             throw new IllegalArgumentException("Provide a link or some text to summarize.");
         }
 
+        String normalizedQuery = normalizeQuery(rawQuery);
         Optional<String> url = contentExtractorService.extractUrl(rawInput);
 
         String title;
@@ -85,9 +109,10 @@ public class TldrService {
             userPrompt = "Content:\n" + ContentExtractorService.truncateContent(rawInput);
         }
 
+        String systemPrompt = buildSystemPrompt(normalizedQuery);
         String summary;
         try {
-            summary = openRouterService.complete(SYSTEM_PROMPT, userPrompt, TLDR_MODEL);
+            summary = openRouterService.complete(systemPrompt, userPrompt, TLDR_MODEL);
         } catch (Exception e) {
             log.warn("OpenRouter summarization failed (model={}): {}", TLDR_MODEL, e.getMessage(), e);
             throw new IllegalArgumentException(formatAiError(e));
@@ -103,8 +128,23 @@ public class TldrService {
                 sourceUrl,
                 thumbnailUrl,
                 sourceKind,
-                link
+                link,
+                normalizedQuery
         );
+    }
+
+    private static String normalizeQuery(String rawQuery) {
+        if (rawQuery == null) {
+            return null;
+        }
+        String cleaned = rawQuery.replaceAll("\\s+", " ").trim();
+        if (cleaned.isEmpty()) {
+            return null;
+        }
+        if (cleaned.length() > MAX_QUERY_CHARS) {
+            return cleaned.substring(0, MAX_QUERY_CHARS - 1) + "…";
+        }
+        return cleaned;
     }
 
     private static String formatAiError(Exception e) {

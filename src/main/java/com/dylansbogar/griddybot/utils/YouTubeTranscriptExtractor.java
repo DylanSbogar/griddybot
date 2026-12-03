@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 final class YouTubeTranscriptExtractor {
-    static final int MAX_TRANSCRIPT_CHARS = 45_000;
+    static final int MAX_TRANSCRIPT_CHARS = 80_000;
 
     private static final String ANDROID_CLIENT_VERSION = "20.10.38";
     private static final int ANDROID_SDK_VERSION = 33;

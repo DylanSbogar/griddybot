@@ -123,6 +123,7 @@ public class BotConfig {
                 Commands.slash("listalldailies", "Show all registered daily games."),
                 Commands.slash("tldr", "Summarize a link (Twitter/X, YouTube, articles) or pasted text.")
                         .addOption(OptionType.STRING, "content", "A link or text to summarize.", true)
+                        .addOption(OptionType.STRING, "query", "Optional focus or format (e.g. 'in one sentence' or 'focus on the cons').", false)
         ).queue();
 
         return api;

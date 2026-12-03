@@ -19,7 +19,7 @@ import static org.mockito.Mockito.when;
 class TldrServiceTest {
 
     @Test
-    void summarizesFetchedUrlUsingConversationSummaryModel() throws Exception {
+    void summarizesFetchedUrlUsingConfiguredTldrModel() throws Exception {
         ContentExtractorService extractor = mock(ContentExtractorService.class);
         OpenRouterService openRouter = mock(OpenRouterService.class);
         TldrService service = new TldrService(extractor, openRouter);
@@ -37,7 +37,7 @@ class TldrServiceTest {
         when(openRouter.complete(
                 eq(TldrService.SYSTEM_PROMPT),
                 contains("Big news: servers are finally fixed."),
-                eq(ConversationService.SUMMARY_MODEL)))
+                eq(TldrService.activeModel())))
                 .thenReturn("- Alice announced the servers are fixed.");
 
         TldrService.TldrResult result = service.summarize("https://x.com/alice/status/99");
@@ -48,6 +48,7 @@ class TldrServiceTest {
         assertEquals("- Alice announced the servers are fixed.", result.summary());
         assertEquals("https://x.com/alice/status/99", result.sourceUrl());
         assertEquals("https://pbs.twimg.com/alice.jpg", result.thumbnailUrl());
+        assertNull(result.query());
     }
 
     @Test
@@ -61,7 +62,7 @@ class TldrServiceTest {
         when(openRouter.complete(
                 eq(TldrService.SYSTEM_PROMPT),
                 contains("tabs beat spaces"),
-                eq(ConversationService.SUMMARY_MODEL)))
+                eq(TldrService.activeModel())))
                 .thenReturn("- Author strongly prefers tabs over spaces.");
 
         TldrService.TldrResult result = service.summarize(pastedText);
@@ -72,6 +73,26 @@ class TldrServiceTest {
         assertEquals("TL;DR", result.title());
         assertNull(result.sourceUrl());
         assertEquals("- Author strongly prefers tabs over spaces.", result.summary());
+    }
+
+    @Test
+    void guidesSystemPromptWhenOptionalQueryIsProvided() throws Exception {
+        ContentExtractorService extractor = mock(ContentExtractorService.class);
+        OpenRouterService openRouter = mock(OpenRouterService.class);
+        TldrService service = new TldrService(extractor, openRouter);
+
+        String review = "The printer is fast and affordable, but the bed leveling fails and the fan is loud.";
+        when(extractor.extractUrl(review)).thenReturn(Optional.empty());
+        when(openRouter.complete(
+                contains("focus on the cons of this 3d printer review"),
+                contains("fan is loud"),
+                eq(TldrService.activeModel())))
+                .thenReturn("- Bed leveling frequently fails\n- Cooling fan is loud");
+
+        TldrService.TldrResult result = service.summarize(review, "  focus on the cons of this 3d printer review  ");
+
+        assertEquals("focus on the cons of this 3d printer review", result.query());
+        assertTrue(result.summary().contains("Bed leveling"));
     }
 
     @Test
@@ -102,8 +123,8 @@ class TldrServiceTest {
 
     @Test
     void resolvesDefaultAndCustomTldrModel() {
-        assertEquals(ConversationService.SUMMARY_MODEL, TldrService.resolveModel(null));
-        assertEquals(ConversationService.SUMMARY_MODEL, TldrService.resolveModel("   "));
+        assertEquals("deepseek/deepseek-v4.1-flash", TldrService.resolveModel(null));
+        assertEquals("deepseek/deepseek-v4.1-flash", TldrService.resolveModel("   "));
         assertEquals("google/gemini-2.5-flash", TldrService.resolveModel("  google/gemini-2.5-flash  "));
     }
 }
