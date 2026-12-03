@@ -97,6 +97,7 @@ quote from the GTNH server's history to #actually-gtnh.
 | `/yen` | AUD → JPY conversion rate |
 | `/remindme <date> <message>` | Set a reminder (checked daily at 9am) |
 | `/model <model_id>` | Switch the OpenRouter model at runtime |
+| `/tldr <content>` | Summarize a URL (including Twitter/X) or pasted text |
 ## Database (PostgreSQL)
 
 Used for: daylists, daylist descriptions, emotes, exchange rates, reminders, OzBargain deal history (repost detection),

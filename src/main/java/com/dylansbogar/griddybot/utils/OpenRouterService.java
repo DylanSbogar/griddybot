@@ -30,6 +30,23 @@ public class OpenRouterService {
         return ask(history, defaultContext, defaultModel);
     }
 
+    public String complete(String systemPrompt, String userPrompt, String model) throws Exception {
+        JSONArray messages = new JSONArray();
+        if (systemPrompt != null && !systemPrompt.isBlank()) {
+            messages.put(new JSONObject()
+                    .put("role", "system")
+                    .put("content", systemPrompt));
+        }
+        messages.put(new JSONObject()
+                .put("role", "user")
+                .put("content", userPrompt));
+
+        JSONObject response = callApi(messages, null, model);
+        return extractContent(response.getJSONArray("choices")
+                .getJSONObject(0)
+                .getJSONObject("message"));
+    }
+
     public String ask(ConversationHistory history, String context, String model) {
         try {
             JSONArray messages = new JSONArray();
