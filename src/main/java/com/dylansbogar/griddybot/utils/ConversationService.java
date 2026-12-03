@@ -15,9 +15,37 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class ConversationService {
-    public static final String SUMMARY_MODEL = "deepseek/deepseek-v4.1-flash";
+    public static final String SUMMARY_MODEL = "deepseek/deepseek-v4.1-flash-1017";
+    // NOTE: These provider endpoint slugs are specific to SUMMARY_MODEL (cheapest ZDR hosts for deepseek-v4.1-flash-1017).
+    // If SUMMARY_MODEL is changed, update or remove SUMMARY_PROVIDERS too — otherwise OpenRouter will fail with no matching endpoints.
+    public static final List<String> SUMMARY_PROVIDERS = List.of(
+            "sail-research/fp4/us",
+            "sail-research/fp4",
+            "tenstorrent/fp8",
+            "pearl-research/fp4",
+            "cloudflare",
+            "wafer/us",
+            "wafer/mxfp4",
+            "deepinfra/fp8",
+            "morph/fp8",
+            "pareto-inference/fp8",
+            "cohere/fp8",
+            "river",
+            "reka",
+            "modelrun/fp4",
+            "inceptron/fp4"
+    );
     private static final String API_URL = "https://openrouter.ai/api/v1/chat/completions";
     private static final String API_KEY = System.getenv("OPENROUTER_API_KEY");
+
+    public static JSONObject summaryProviderConfig() {
+        return new JSONObject()
+                .put("only", new JSONArray(SUMMARY_PROVIDERS))
+                .put("zdr", true)
+                .put("data_collection", "deny")
+                .put("sort", "price")
+                .put("allow_fallbacks", false);
+    }
 
     private final Map<String, ConversationHistory> histories = new ConcurrentHashMap<>();
 
@@ -57,6 +85,7 @@ public class ConversationService {
 
             JSONObject body = new JSONObject()
                     .put("model", SUMMARY_MODEL)
+                    .put("provider", summaryProviderConfig())
                     .put("messages", new JSONArray()
                             .put(new JSONObject()
                                     .put("role", "user")

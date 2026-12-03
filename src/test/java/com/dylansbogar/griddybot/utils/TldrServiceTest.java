@@ -1,14 +1,17 @@
 package com.dylansbogar.griddybot.utils;
 
+import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
 
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -37,7 +40,8 @@ class TldrServiceTest {
         when(openRouter.complete(
                 eq(TldrService.SYSTEM_PROMPT),
                 contains("Big news: servers are finally fixed."),
-                eq(TldrService.activeModel())))
+                eq(TldrService.activeModel()),
+                any(JSONObject.class)))
                 .thenReturn("- Alice announced the servers are fixed.");
 
         TldrService.TldrResult result = service.summarize("https://x.com/alice/status/99");
@@ -62,7 +66,8 @@ class TldrServiceTest {
         when(openRouter.complete(
                 eq(TldrService.SYSTEM_PROMPT),
                 contains("tabs beat spaces"),
-                eq(TldrService.activeModel())))
+                eq(TldrService.activeModel()),
+                any(JSONObject.class)))
                 .thenReturn("- Author strongly prefers tabs over spaces.");
 
         TldrService.TldrResult result = service.summarize(pastedText);
@@ -86,7 +91,8 @@ class TldrServiceTest {
         when(openRouter.complete(
                 contains("focus on the cons of this 3d printer review"),
                 contains("fan is loud"),
-                eq(TldrService.activeModel())))
+                eq(TldrService.activeModel()),
+                any(JSONObject.class)))
                 .thenReturn("- Bed leveling frequently fails\n- Cooling fan is loud");
 
         TldrService.TldrResult result = service.summarize(review, "  focus on the cons of this 3d printer review  ");
@@ -108,13 +114,21 @@ class TldrServiceTest {
         TldrService service = new TldrService(extractor, openRouter);
 
         when(extractor.extractUrl("some text")).thenReturn(Optional.empty());
-        when(openRouter.complete(eq(TldrService.SYSTEM_PROMPT), contains("some text"), eq(TldrService.activeModel())))
+        when(openRouter.complete(
+                eq(TldrService.SYSTEM_PROMPT),
+                contains("some text"),
+                eq(TldrService.activeModel()),
+                any(JSONObject.class)))
                 .thenThrow(new RuntimeException("OpenRouter error (HTTP 429): rate limited"));
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.summarize("some text"));
         assertTrue(ex.getMessage().contains("rate limited"));
 
-        when(openRouter.complete(eq(TldrService.SYSTEM_PROMPT), contains("some text"), eq(TldrService.activeModel())))
+        when(openRouter.complete(
+                eq(TldrService.SYSTEM_PROMPT),
+                contains("some text"),
+                eq(TldrService.activeModel()),
+                any(JSONObject.class)))
                 .thenThrow(new RuntimeException("JSONException: unexpected <html><body>502</body></html>"));
 
         IllegalArgumentException genericEx = assertThrows(IllegalArgumentException.class, () -> service.summarize("some text"));
@@ -122,9 +136,20 @@ class TldrServiceTest {
     }
 
     @Test
-    void resolvesDefaultAndCustomTldrModel() {
-        assertEquals("deepseek/deepseek-v4.1-flash", TldrService.resolveModel(null));
-        assertEquals("deepseek/deepseek-v4.1-flash", TldrService.resolveModel("   "));
+    void resolvesDefaultModelAndZdrProviderRoutingConfig() {
+        assertEquals("deepseek/deepseek-v4.1-flash-1017", TldrService.resolveModel(null));
+        assertEquals("deepseek/deepseek-v4.1-flash-1017", TldrService.resolveModel("   "));
         assertEquals("google/gemini-2.5-flash", TldrService.resolveModel("  google/gemini-2.5-flash  "));
+
+        JSONObject config = TldrService.providerConfigForModel(ConversationService.SUMMARY_MODEL);
+        assertNotNull(config);
+        assertTrue(config.getBoolean("zdr"));
+        assertEquals("deny", config.getString("data_collection"));
+        assertEquals("price", config.getString("sort"));
+        assertFalse(config.getBoolean("allow_fallbacks"));
+        assertEquals(15, config.getJSONArray("only").length());
+        assertEquals("sail-research/fp4/us", config.getJSONArray("only").getString(0));
+
+        assertNull(TldrService.providerConfigForModel("google/gemini-2.5-flash"));
     }
 }

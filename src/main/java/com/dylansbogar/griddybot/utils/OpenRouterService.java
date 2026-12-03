@@ -39,6 +39,10 @@ public class OpenRouterService {
     }
 
     public String complete(String systemPrompt, String userPrompt, String model) throws Exception {
+        return complete(systemPrompt, userPrompt, model, null);
+    }
+
+    public String complete(String systemPrompt, String userPrompt, String model, JSONObject provider) throws Exception {
         JSONArray messages = new JSONArray();
         if (systemPrompt != null && !systemPrompt.isBlank()) {
             messages.put(new JSONObject()
@@ -49,7 +53,7 @@ public class OpenRouterService {
                 .put("role", "user")
                 .put("content", userPrompt));
 
-        JSONObject response = callApi(messages, null, model);
+        JSONObject response = callApi(messages, null, model, provider);
         JSONArray choices = response.optJSONArray("choices");
         if (choices == null || choices.isEmpty()) {
             throw new RuntimeException("OpenRouter returned no choices.");
@@ -145,6 +149,10 @@ public class OpenRouterService {
     }
 
     private JSONObject callApi(JSONArray messages, JSONArray tools, String modelId) throws Exception {
+        return callApi(messages, tools, modelId, null);
+    }
+
+    private JSONObject callApi(JSONArray messages, JSONArray tools, String modelId, JSONObject provider) throws Exception {
         if (API_KEY == null || API_KEY.isBlank()) {
             throw new RuntimeException("OPENROUTER_API_KEY is not configured.");
         }
@@ -154,6 +162,9 @@ public class OpenRouterService {
         body.put("messages", messages);
         if (tools != null) {
             body.put("tools", tools);
+        }
+        if (provider != null) {
+            body.put("provider", provider);
         }
 
         HttpRequest request = HttpRequest.newBuilder()

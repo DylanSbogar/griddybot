@@ -25,7 +25,7 @@ All env vars are read as static fields at startup (required for the Pi environme
 | `CHANNEL_ID` | BotConfig (OzBargain deal posting + reminders) |
 | `ADVENT_MODEL` (optional) | AdventService (OpenRouter model for the Advent Calendar, default `anthropic/claude-haiku-5.5`) |
 | `ADVENT_POST_CHANNEL_ID` (optional) | AdventService (where the Advent Calendar posts, default #actually-gtnh) |
-| `TLDR_MODEL` (optional) | TldrService (OpenRouter model for `/tldr`, default `deepseek/deepseek-v4.1-flash`) |
+| `TLDR_MODEL` (optional) | TldrService (OpenRouter model for `/tldr`, default `deepseek/deepseek-v4.1-flash-1017` routed to cheapest ZDR providers) |
 
 ## AI (OpenRouter)
 
@@ -33,7 +33,8 @@ All env vars are read as static fields at startup (required for the Pi environme
 - Mention the bot (`@griddybot <prompt>`) to send a prompt
 - Uses tool calling — the model decides when to call `web_search` via the Google Custom Search JSON API (100 free queries/day)
 - Per-channel conversation history is kept in memory (resets on restart)
-- History auto-compacts at 21 messages: the first 20 are summarised by `deepseek/deepseek-v4.1-flash` and stored as a rolling summary injected as a system message on every request
+- History auto-compacts at 21 messages: the first 20 are summarised by `deepseek/deepseek-v4.1-flash-1017` (cheapest ZDR providers) and stored as a rolling summary injected as a system message on every request
+- **Provider pinning note**: `ConversationService.SUMMARY_PROVIDERS` pins the 15 cheapest ZDR endpoints for `deepseek/deepseek-v4.1-flash-1017` (used by both history compaction and `/tldr` when using the default model). If `SUMMARY_MODEL` is changed, update or remove `SUMMARY_PROVIDERS` to match the new model's available OpenRouter providers.
 
 ## GTNH Advent Calendar
 

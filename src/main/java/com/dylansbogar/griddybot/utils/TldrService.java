@@ -2,6 +2,7 @@ package com.dylansbogar.griddybot.utils;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.json.JSONObject;
 import org.springframework.stereotype.Service;
 
 import java.util.Optional;
@@ -54,6 +55,12 @@ public class TldrService {
         return (configured == null || configured.isBlank())
                 ? DEFAULT_MODEL
                 : configured.trim();
+    }
+
+    static JSONObject providerConfigForModel(String model) {
+        return ConversationService.SUMMARY_MODEL.equals(model)
+                ? ConversationService.summaryProviderConfig()
+                : null;
     }
 
     static String buildSystemPrompt(String query) {
@@ -110,9 +117,10 @@ public class TldrService {
         }
 
         String systemPrompt = buildSystemPrompt(normalizedQuery);
+        JSONObject providerConfig = providerConfigForModel(TLDR_MODEL);
         String summary;
         try {
-            summary = openRouterService.complete(systemPrompt, userPrompt, TLDR_MODEL);
+            summary = openRouterService.complete(systemPrompt, userPrompt, TLDR_MODEL, providerConfig);
         } catch (Exception e) {
             log.warn("OpenRouter summarization failed (model={}): {}", TLDR_MODEL, e.getMessage(), e);
             throw new IllegalArgumentException(formatAiError(e));
