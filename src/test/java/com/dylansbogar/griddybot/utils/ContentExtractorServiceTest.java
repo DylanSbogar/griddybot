@@ -33,6 +33,12 @@ class ContentExtractorServiceTest {
                 service.extractUrl("www.bbc.com/news/article"));
         assertEquals(Optional.of("https://youtu.be/dQw4w9WgXcQ"),
                 service.extractUrl("youtu.be/dQw4w9WgXcQ"));
+        assertEquals(Optional.of("https://music.youtube.com/watch?v=dQw4w9WgXcQ"),
+                service.extractUrl("music.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assertEquals(Optional.of("https://m.x.com/user/status/123456"),
+                service.extractUrl("m.x.com/user/status/123456"));
+        assertEquals(Optional.of("http://localhost:8080/admin"),
+                service.extractUrl("http://localhost:8080/admin"));
 
         assertTrue(service.extractUrl("This is a long pasted rant about something.").isEmpty());
         assertTrue(service.extractUrl("Check this out https://example.com and summarize it").isEmpty());
@@ -242,7 +248,78 @@ class ContentExtractorServiceTest {
 
         ContentExtractorService.ExtractedContent extracted = service.fetchUrl("https://spa.example.com/post");
 
+        assertEquals("Real Rendered Article", extracted.title());
         assertTrue(extracted.text().contains("rendered client-side"));
         assertEquals("https://spa.example.com/post", extracted.sourceUrl());
+    }
+
+    @Test
+    void preservesArticleBlocksWhenArticleIsNestedInsideListItem() {
+        String html = """
+                <html>
+                  <head>
+                    <meta property="og:title" content="Feed Post" />
+                    <meta property="og:image" content="https://example.com/has space.png" />
+                  </head>
+                  <body>
+                    <ul>
+                      <li>
+                        <article>
+                          <p>First paragraph of the feed item with plenty of meaningful details to summarize cleanly.</p>
+                          <p>Second paragraph of the feed item adding even more context and conclusions for the reader.</p>
+                        </article>
+                      </li>
+                    </ul>
+                  </body>
+                </html>
+                """;
+
+        ContentExtractorService.ExtractedContent extracted = ContentExtractorService.extractFromHtml(
+                html, "https://example.com/feed", ContentExtractorService.SourceKind.WEB);
+
+        assertEquals("Feed Post", extracted.title());
+        assertEquals(null, extracted.thumbnailUrl());
+        assertTrue(extracted.text().contains("First paragraph"));
+        assertTrue(extracted.text().contains("\nSecond paragraph"));
+    }
+
+    @Test
+    void malformedRedirectLocationFallsBackToJinaReader() {
+        String jinaMarkdown = """
+                Title: Recovered Page
+                URL Source: https://example.com/broken-redirect
+
+                Markdown Content:
+                Recovered content via Jina Reader despite a broken redirect header.
+                """;
+
+        Map<URI, ContentExtractorService.FetchResponse> responses = Map.of(
+                URI.create("https://example.com/broken-redirect"),
+                new ContentExtractorService.FetchResponse(302, "", "https://example.com/bad path with spaces", ""),
+                URI.create("https://r.jina.ai/https://example.com/broken-redirect"),
+                new ContentExtractorService.FetchResponse(200, "text/plain", null, jinaMarkdown)
+        );
+
+        ContentExtractorService service = new ContentExtractorService(
+                (uri, accept) -> responses.get(uri),
+                PUBLIC_DNS
+        );
+
+        ContentExtractorService.ExtractedContent extracted = service.fetchUrl("https://example.com/broken-redirect");
+
+        assertEquals("Recovered Page", extracted.title());
+        assertTrue(extracted.text().contains("Recovered content via Jina Reader"));
+    }
+
+    @Test
+    void rejectsBinaryContentTypesWithoutFallingBack() {
+        ContentExtractorService service = new ContentExtractorService(
+                (uri, accept) -> new ContentExtractorService.FetchResponse(200, "image/png", null, ""),
+                PUBLIC_DNS
+        );
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> service.fetchUrl("https://example.com/picture.png"));
+        assertTrue(ex.getMessage().toLowerCase().contains("binary"));
     }
 }

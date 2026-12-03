@@ -25,6 +25,7 @@ All env vars are read as static fields at startup (required for the Pi environme
 | `CHANNEL_ID` | BotConfig (OzBargain deal posting + reminders) |
 | `ADVENT_MODEL` (optional) | AdventService (OpenRouter model for the Advent Calendar, default `anthropic/claude-haiku-5.5`) |
 | `ADVENT_POST_CHANNEL_ID` (optional) | AdventService (where the Advent Calendar posts, default #actually-gtnh) |
+| `TLDR_MODEL` (optional) | TldrService (OpenRouter model for `/tldr`, default `meta-llama/llama-3.2-3b-instruct`) |
 
 ## AI (OpenRouter)
 

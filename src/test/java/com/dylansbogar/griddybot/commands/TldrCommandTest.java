@@ -20,8 +20,11 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -51,7 +54,7 @@ class TldrCommandTest {
             Consumer<InteractionHook> callback = invocation.getArgument(0);
             callback.accept(hook);
             return null;
-        }).when(deferral).queue(any(Consumer.class));
+        }).when(deferral).queue(any(Consumer.class), any(Consumer.class));
 
         when(service.summarize("https://x.com/alice/status/123"))
                 .thenReturn(new TldrService.TldrResult(
@@ -68,7 +71,7 @@ class TldrCommandTest {
 
         ArgumentCaptor<MessageEmbed> captor = ArgumentCaptor.forClass(MessageEmbed.class);
         verify(hook).sendMessageEmbeds(captor.capture());
-        verify(replyAction).queue();
+        verify(replyAction).queue(isNull(), any(Consumer.class));
 
         MessageEmbed embed = captor.getValue();
         assertEquals("Tweet by Alice (@alice)", embed.getTitle());
@@ -121,6 +124,26 @@ class TldrCommandTest {
     }
 
     @Test
+    void dropsMalformedThumbnailAndSourceUrlsWithoutCrashingEmbed() {
+        MessageEmbed embed = TldrCommand.buildEmbed(
+                new TldrService.TldrResult(
+                        "Article With Bad Meta",
+                        "- Still summarizes cleanly",
+                        "https://example.com/bad url",
+                        "https://example.com/my image.png",
+                        ContentExtractorService.SourceKind.WEB,
+                        true
+                ),
+                "Dylan"
+        );
+
+        assertEquals("Article With Bad Meta", embed.getTitle());
+        assertNull(embed.getUrl());
+        assertNull(embed.getThumbnail());
+        assertEquals("- Still summarizes cleanly", embed.getDescription());
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void surfacesValidationAndFetchErrorsCleanly() {
         TldrService service = mock(TldrService.class);
@@ -141,7 +164,7 @@ class TldrCommandTest {
             Consumer<InteractionHook> callback = invocation.getArgument(0);
             callback.accept(hook);
             return null;
-        }).when(deferral).queue(any(Consumer.class));
+        }).when(deferral).queue(any(Consumer.class), any(Consumer.class));
 
         when(service.summarize("http://localhost/admin"))
                 .thenThrow(new IllegalArgumentException("Private or local network links are not allowed."));
@@ -152,7 +175,48 @@ class TldrCommandTest {
 
         verify(hook).sendMessage("Private or local network links are not allowed.");
         verify(replyAction).setAllowedMentions(List.of());
-        verify(replyAction).queue();
+        verify(replyAction).queue(isNull(), any(Consumer.class));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void guardsAgainstNullAndOverlongErrorMessages() {
+        TldrService service = mock(TldrService.class);
+        SlashCommandInteractionEvent event = mock(SlashCommandInteractionEvent.class);
+        User user = mock(User.class);
+        OptionMapping content = mock(OptionMapping.class);
+        ReplyCallbackAction deferral = mock(ReplyCallbackAction.class);
+        InteractionHook hook = mock(InteractionHook.class);
+        WebhookMessageCreateAction<Message> replyAction = mock(WebhookMessageCreateAction.class);
+
+        when(event.getName()).thenReturn("tldr");
+        when(event.getUser()).thenReturn(user);
+        when(user.getEffectiveName()).thenReturn("Dylan");
+        when(event.getOption("content")).thenReturn(content);
+        when(content.getAsString()).thenReturn("broken");
+        when(event.deferReply()).thenReturn(deferral);
+        doAnswer(invocation -> {
+            Consumer<InteractionHook> callback = invocation.getArgument(0);
+            callback.accept(hook);
+            return null;
+        }).when(deferral).queue(any(Consumer.class), any(Consumer.class));
+        when(hook.sendMessage(anyString())).thenReturn(replyAction);
+        when(replyAction.setAllowedMentions(anyList())).thenReturn(replyAction);
+
+        // Null message falls back to default error
+        org.mockito.Mockito.doThrow(new IllegalArgumentException((String) null)).when(service).summarize("broken");
+        new TldrCommand(service, Runnable::run).onSlashCommandInteraction(event);
+
+        // Overlong message is truncated to Discord's 2000-char limit
+        org.mockito.Mockito.doThrow(new IllegalArgumentException("e".repeat(2500))).when(service).summarize("broken");
+        new TldrCommand(service, Runnable::run).onSlashCommandInteraction(event);
+
+        ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
+        verify(hook, org.mockito.Mockito.times(2)).sendMessage(captor.capture());
+        List<String> sent = captor.getAllValues();
+        assertEquals("Something went wrong while summarizing that.", sent.get(0));
+        assertTrue(sent.get(1).length() <= Message.MAX_CONTENT_LENGTH);
+        assertTrue(sent.get(1).endsWith("…"));
     }
 
     @Test

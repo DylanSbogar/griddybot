@@ -209,4 +209,71 @@ class YouTubeTranscriptExtractorTest {
         assertEquals("Redirected Video", extracted.title());
         assertTrue(extracted.text().contains("Hello from redirected video"));
     }
+
+    @Test
+    void followsSafeYouTubeCaptionRedirectAndBlocksExternalRedirect() {
+        String apiKey = "AIzaSyA1234567890abcdefghijkLMNOPQRST";
+        String watchHtml = "{\"INNERTUBE_API_KEY\":\"" + apiKey + "\"}";
+        String playerJson = """
+                {
+                  "playabilityStatus": { "status": "OK" },
+                  "videoDetails": { "title": "CDN Redirect Video", "author": "Creator" },
+                  "captions": {
+                    "playerCaptionsTracklistRenderer": {
+                      "captionTracks": [
+                        { "baseUrl": "https://www.youtube.com/api/timedtext?v=dQw4w9WgXcQ&lang=en", "languageCode": "en" }
+                      ]
+                    }
+                  }
+                }
+                """;
+        String xml = "<transcript><text start=\"0\">Transcript after CDN redirect</text></transcript>";
+
+        Map<String, ContentExtractorService.FetchResponse> safeGets = Map.of(
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                new ContentExtractorService.FetchResponse(200, "text/html", null, watchHtml),
+                "https://www.youtube.com/api/timedtext?v=dQw4w9WgXcQ&lang=en",
+                new ContentExtractorService.FetchResponse(302, "", "https://rr1.googlevideo.com/timedtext?id=1", ""),
+                "https://rr1.googlevideo.com/timedtext?id=1",
+                new ContentExtractorService.FetchResponse(200, "application/xml", null, xml)
+        );
+
+        ContentExtractorService safeService = new ContentExtractorService(new ContentExtractorService.HttpFetcher() {
+            @Override
+            public ContentExtractorService.FetchResponse get(URI uri, String acceptHeader) {
+                return safeGets.get(uri.toASCIIString());
+            }
+
+            @Override
+            public ContentExtractorService.FetchResponse postJson(URI uri, String jsonBody) {
+                return new ContentExtractorService.FetchResponse(200, "application/json", null, playerJson);
+            }
+        }, PUBLIC_DNS);
+
+        ContentExtractorService.ExtractedContent extracted =
+                safeService.fetchUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        assertTrue(extracted.text().contains("Transcript after CDN redirect"));
+
+        Map<String, ContentExtractorService.FetchResponse> evilGets = Map.of(
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                new ContentExtractorService.FetchResponse(200, "text/html", null, watchHtml),
+                "https://www.youtube.com/api/timedtext?v=dQw4w9WgXcQ&lang=en",
+                new ContentExtractorService.FetchResponse(302, "", "https://evil.example.com/captions", "")
+        );
+
+        ContentExtractorService evilService = new ContentExtractorService(new ContentExtractorService.HttpFetcher() {
+            @Override
+            public ContentExtractorService.FetchResponse get(URI uri, String acceptHeader) {
+                return evilGets.get(uri.toASCIIString());
+            }
+
+            @Override
+            public ContentExtractorService.FetchResponse postJson(URI uri, String jsonBody) {
+                return new ContentExtractorService.FetchResponse(200, "application/json", null, playerJson);
+            }
+        }, PUBLIC_DNS);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> evilService.fetchUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+    }
 }

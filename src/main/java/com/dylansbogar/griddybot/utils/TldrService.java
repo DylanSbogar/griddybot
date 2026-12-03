@@ -1,14 +1,18 @@
 package com.dylansbogar.griddybot.utils;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.Optional;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class TldrService {
     private static final int MAX_SUMMARY_CHARS = 3900;
+    private static final int MAX_ERROR_DETAIL_CHARS = 200;
+    private static final String TLDR_MODEL = resolveModel(System.getenv("TLDR_MODEL"));
 
     static final String SYSTEM_PROMPT = """
             You are a concise TL;DR assistant for a Discord server.
@@ -36,6 +40,16 @@ public class TldrService {
         public boolean youtube() {
             return sourceKind == ContentExtractorService.SourceKind.YOUTUBE;
         }
+    }
+
+    static String activeModel() {
+        return TLDR_MODEL;
+    }
+
+    static String resolveModel(String configured) {
+        return (configured == null || configured.isBlank())
+                ? ConversationService.SUMMARY_MODEL
+                : configured.trim();
     }
 
     public TldrResult summarize(String rawInput) {
@@ -73,9 +87,10 @@ public class TldrService {
 
         String summary;
         try {
-            summary = openRouterService.complete(SYSTEM_PROMPT, userPrompt, ConversationService.SUMMARY_MODEL);
+            summary = openRouterService.complete(SYSTEM_PROMPT, userPrompt, TLDR_MODEL);
         } catch (Exception e) {
-            throw new IllegalArgumentException("Couldn't generate a summary right now: " + e.getMessage());
+            log.warn("OpenRouter summarization failed (model={}): {}", TLDR_MODEL, e.getMessage(), e);
+            throw new IllegalArgumentException(formatAiError(e));
         }
 
         if (summary == null || summary.isBlank()) {
@@ -90,6 +105,18 @@ public class TldrService {
                 sourceKind,
                 link
         );
+    }
+
+    private static String formatAiError(Exception e) {
+        String detail = e.getMessage();
+        if (detail == null || detail.isBlank() || !detail.startsWith("OpenRouter")) {
+            return "Couldn't generate a summary right now. Please try again later.";
+        }
+        String singleLine = detail.replaceAll("\\s+", " ").trim();
+        if (singleLine.length() > MAX_ERROR_DETAIL_CHARS) {
+            singleLine = singleLine.substring(0, MAX_ERROR_DETAIL_CHARS - 1) + "…";
+        }
+        return "Couldn't generate a summary right now: " + singleLine;
     }
 
     private static String fitDescription(String summary) {

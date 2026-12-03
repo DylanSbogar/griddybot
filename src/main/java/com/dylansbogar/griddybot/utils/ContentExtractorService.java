@@ -1,5 +1,8 @@
 package com.dylansbogar.griddybot.utils;
 
+import lombok.extern.slf4j.Slf4j;
+import net.dv8tion.jda.api.EmbedBuilder;
+import net.dv8tion.jda.api.entities.MessageEmbed;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.jsoup.Jsoup;
@@ -27,6 +30,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+@Slf4j
 @Service
 public class ContentExtractorService {
     static final int MAX_CONTENT_CHARS = 12_000;
@@ -38,18 +42,18 @@ public class ContentExtractorService {
             "Mozilla/5.0 (compatible; Griddybot/1.0; +https://github.com/DylanSbogar/griddybot)";
 
     private static final Pattern BARE_URL_PATTERN = Pattern.compile(
-            "^(?:www\\.|(?:mobile\\.|m\\.)?(?:x\\.com|twitter\\.com|fxtwitter\\.com|vxtwitter\\.com|fixupx\\.com|gtnhsucks\\.xyz|youtube\\.com|youtu\\.be)/)\\S+$",
+            "^(?:www\\.|(?:mobile\\.|m\\.)?(?:x\\.com|twitter\\.com|fxtwitter\\.com|vxtwitter\\.com|fixupx\\.com|gtnhsucks\\.xyz)/|(?:m\\.|music\\.)?youtube\\.com/|youtu\\.be/)\\S+$",
             Pattern.CASE_INSENSITIVE
     );
 
     private static final Pattern TWITTER_STATUS_PATTERN = Pattern.compile(
-            "^https?://(?:www\\.|mobile\\.)?(?:x\\.com|twitter\\.com|fxtwitter\\.com|vxtwitter\\.com|fixupx\\.com|gtnhsucks\\.xyz)/(?:i/web|([A-Za-z0-9_]{1,32}))/status/(\\d+)(?:/[A-Za-z]{2})?(?:[/?#].*)?$",
+            "^https?://(?:www\\.|mobile\\.|m\\.)?(?:x\\.com|twitter\\.com|fxtwitter\\.com|vxtwitter\\.com|fixupx\\.com|gtnhsucks\\.xyz)/(?:i/web|([A-Za-z0-9_]{1,32}))/status/(\\d+)(?:/[A-Za-z]{2})?(?:[/?#].*)?$",
             Pattern.CASE_INSENSITIVE
     );
 
     private static final Set<String> TWITTER_HOSTS = Set.of(
-            "x.com", "www.x.com", "mobile.x.com",
-            "twitter.com", "www.twitter.com", "mobile.twitter.com",
+            "x.com", "www.x.com", "mobile.x.com", "m.x.com",
+            "twitter.com", "www.twitter.com", "mobile.twitter.com", "m.twitter.com",
             "fxtwitter.com", "www.fxtwitter.com",
             "vxtwitter.com", "www.vxtwitter.com",
             "fixupx.com", "www.fixupx.com",
@@ -85,8 +89,18 @@ public class ContentExtractorService {
     interface HttpFetcher {
         FetchResponse get(URI uri, String acceptHeader) throws IOException, InterruptedException;
 
+        default FetchResponse get(URI uri, String acceptHeader, String userAgent)
+                throws IOException, InterruptedException {
+            return get(uri, acceptHeader);
+        }
+
         default FetchResponse postJson(URI uri, String jsonBody) throws IOException, InterruptedException {
             throw new UnsupportedOperationException("POST not supported by this test fetcher");
+        }
+
+        default FetchResponse postJson(URI uri, String jsonBody, String userAgent)
+                throws IOException, InterruptedException {
+            return postJson(uri, jsonBody);
         }
     }
 
@@ -113,10 +127,16 @@ public class ContentExtractorService {
         return new HttpFetcher() {
             @Override
             public FetchResponse get(URI uri, String acceptHeader) throws IOException, InterruptedException {
+                return get(uri, acceptHeader, USER_AGENT);
+            }
+
+            @Override
+            public FetchResponse get(URI uri, String acceptHeader, String userAgent)
+                    throws IOException, InterruptedException {
                 HttpRequest.Builder builder = HttpRequest.newBuilder()
                         .uri(uri)
                         .timeout(REQUEST_TIMEOUT)
-                        .header("User-Agent", USER_AGENT)
+                        .header("User-Agent", (userAgent == null || userAgent.isBlank()) ? USER_AGENT : userAgent)
                         .GET();
                 if (acceptHeader != null && !acceptHeader.isBlank()) {
                     builder.header("Accept", acceptHeader);
@@ -126,10 +146,16 @@ public class ContentExtractorService {
 
             @Override
             public FetchResponse postJson(URI uri, String jsonBody) throws IOException, InterruptedException {
+                return postJson(uri, jsonBody, USER_AGENT);
+            }
+
+            @Override
+            public FetchResponse postJson(URI uri, String jsonBody, String userAgent)
+                    throws IOException, InterruptedException {
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(uri)
                         .timeout(REQUEST_TIMEOUT)
-                        .header("User-Agent", USER_AGENT)
+                        .header("User-Agent", (userAgent == null || userAgent.isBlank()) ? USER_AGENT : userAgent)
                         .header("Content-Type", "application/json")
                         .header("Accept", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
@@ -143,8 +169,26 @@ public class ContentExtractorService {
         HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
         String contentType = response.headers().firstValue("content-type").orElse("");
         String location = response.headers().firstValue("location").orElse(null);
+        if (isBinaryContentType(contentType)) {
+            response.body().close();
+            return new FetchResponse(response.statusCode(), contentType, location, "");
+        }
         String body = readLimitedBody(response.body());
         return new FetchResponse(response.statusCode(), contentType, location, body);
+    }
+
+    static boolean isBinaryContentType(String contentType) {
+        if (contentType == null || contentType.isBlank()) {
+            return false;
+        }
+        String lower = contentType.toLowerCase(Locale.ROOT);
+        return lower.startsWith("image/")
+                || lower.startsWith("video/")
+                || lower.startsWith("audio/")
+                || lower.startsWith("font/")
+                || lower.startsWith("application/pdf")
+                || lower.startsWith("application/octet-stream")
+                || lower.startsWith("application/zip");
     }
 
     private static String readLimitedBody(InputStream stream) throws IOException {
@@ -184,8 +228,9 @@ public class ContentExtractorService {
         }
 
         String candidate;
-        if (trimmed.regionMatches(true, 0, "http://", 0, 7)
-                || trimmed.regionMatches(true, 0, "https://", 0, 8)) {
+        boolean explicitScheme = trimmed.regionMatches(true, 0, "http://", 0, 7)
+                || trimmed.regionMatches(true, 0, "https://", 0, 8);
+        if (explicitScheme) {
             candidate = trimmed;
         } else if (BARE_URL_PATTERN.matcher(trimmed).matches()) {
             candidate = "https://" + trimmed;
@@ -195,7 +240,10 @@ public class ContentExtractorService {
 
         try {
             URI uri = new URI(candidate);
-            if (uri.getHost() == null || uri.getHost().isBlank() || !uri.getHost().contains(".")) {
+            if (uri.getHost() == null || uri.getHost().isBlank()) {
+                return Optional.empty();
+            }
+            if (!explicitScheme && !uri.getHost().contains(".")) {
                 return Optional.empty();
             }
             return Optional.of(uri.toASCIIString());
@@ -435,7 +483,13 @@ public class ContentExtractorService {
                     if (hop == MAX_REDIRECTS) {
                         throw new IllegalArgumentException("That link redirected too many times.");
                     }
-                    URI resolved = currentUri.resolve(response.location().trim());
+                    URI resolved;
+                    try {
+                        resolved = currentUri.resolve(response.location().trim());
+                    } catch (IllegalArgumentException e) {
+                        log.warn("Malformed redirect Location header from {}: {}", currentUri, response.location());
+                        return fetchViaJinaReader(currentUri.toASCIIString(), sourceKindForHost(currentUri));
+                    }
                     currentUri = parseAndValidatePublicUri(resolved.toASCIIString());
 
                     // Handle shortlinks like t.co redirecting to a Twitter/X post or YouTube video.
@@ -456,7 +510,8 @@ public class ContentExtractorService {
             throw new IllegalArgumentException("Interrupted while fetching that link.");
         } catch (IllegalArgumentException e) {
             throw e;
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            log.debug("Direct fetch failed for {}, falling back to Jina Reader: {}", currentUri, e.getMessage());
             return fetchViaJinaReader(currentUri.toASCIIString(), sourceKindForHost(currentUri));
         }
 
@@ -471,11 +526,15 @@ public class ContentExtractorService {
                 ? ""
                 : response.contentType().toLowerCase(Locale.ROOT);
 
+        if (isBinaryContentType(contentType)) {
+            throw new IllegalArgumentException("That link points to a binary/media file rather than readable text.");
+        }
+
         if (contentType.contains("text/plain") || contentType.contains("application/json")) {
             String text = response.body() == null ? "" : response.body().trim();
             if (!text.isEmpty()) {
                 return new ExtractedContent(
-                        currentUri.getHost(),
+                        hostOf(finalUrl),
                         truncateContent(text),
                         finalUrl,
                         null,
@@ -493,9 +552,10 @@ public class ContentExtractorService {
             try {
                 ExtractedContent fallback = fetchViaJinaReader(finalUrl, sourceKind);
                 if (fallback.text().length() > htmlContent.text().length()) {
-                    String title = !htmlContent.title().isBlank() && !htmlContent.title().equals(currentUri.getHost())
-                            ? htmlContent.title()
-                            : fallback.title();
+                    String host = hostOf(finalUrl);
+                    String title = (!fallback.title().isBlank() && !fallback.title().equals(host))
+                            ? fallback.title()
+                            : htmlContent.title();
                     String thumb = htmlContent.thumbnailUrl() != null ? htmlContent.thumbnailUrl() : fallback.thumbnailUrl();
                     return new ExtractedContent(title, fallback.text(), finalUrl, thumb, sourceKind);
                 }
@@ -561,8 +621,8 @@ public class ContentExtractorService {
         Elements blocks = root.select("h1, h2, h3, h4, p, li, blockquote, pre");
         StringBuilder sb = new StringBuilder();
         for (Element block : blocks) {
-            // Skip elements nested inside another selected block to avoid duplication.
-            if (block.parents().stream().anyMatch(p -> p != root && p.is("p, li, blockquote, pre"))) {
+            // Skip elements nested inside another selected block within root to avoid duplication.
+            if (isNestedInsideSelectedBlock(block, root)) {
                 continue;
             }
             String text = block.text().trim();
@@ -583,8 +643,23 @@ public class ContentExtractorService {
         return result;
     }
 
+    private static boolean isNestedInsideSelectedBlock(Element block, Element root) {
+        for (Element p = block.parent(); p != null && p != root; p = p.parent()) {
+            if (p.is("p, li, blockquote, pre")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private ExtractedContent fetchViaJinaReader(String targetUrl, SourceKind sourceKind) {
-        URI jinaUri = URI.create("https://r.jina.ai/" + targetUrl);
+        URI jinaUri;
+        try {
+            jinaUri = URI.create("https://r.jina.ai/" + targetUrl);
+        } catch (IllegalArgumentException e) {
+            log.warn("Could not build Jina Reader URI for {}", targetUrl);
+            throw new IllegalArgumentException("Couldn't fetch readable content from that link.");
+        }
         try {
             FetchResponse response = httpFetcher.get(jinaUri, "text/plain");
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
@@ -598,6 +673,7 @@ public class ContentExtractorService {
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
+            log.warn("Jina Reader fallback failed for {}: {}", targetUrl, e.getMessage());
             throw new IllegalArgumentException(
                     "Couldn't fetch readable content from that link (it may be unreachable, paywalled, or blocked).");
         }
@@ -745,15 +821,29 @@ public class ContentExtractorService {
         return "";
     }
 
-    private static String validHttpUrl(String value) {
+    public static String validHttpUrl(String value) {
         if (value == null || value.isBlank()) {
             return null;
         }
         String trimmed = value.trim();
-        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            return trimmed;
+        if (trimmed.length() > MessageEmbed.URL_MAX_LENGTH
+                || trimmed.chars().anyMatch(Character::isWhitespace)
+                || !EmbedBuilder.URL_PATTERN.matcher(trimmed).matches()) {
+            return null;
         }
-        return null;
+        try {
+            URI uri = new URI(trimmed);
+            String scheme = uri.getScheme();
+            if (scheme == null || (!scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https"))) {
+                return null;
+            }
+            if (uri.getHost() == null || uri.getHost().isBlank()) {
+                return null;
+            }
+            return trimmed;
+        } catch (URISyntaxException e) {
+            return null;
+        }
     }
 
     static String hostOf(String url) {

@@ -1,5 +1,6 @@
 package com.dylansbogar.griddybot.utils;
 
+import lombok.extern.slf4j.Slf4j;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.jsoup.Jsoup;
@@ -8,6 +9,7 @@ import org.jsoup.nodes.Element;
 import org.jsoup.parser.Parser;
 import org.jsoup.select.Elements;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -22,11 +24,17 @@ import java.util.regex.Pattern;
  * Pure-Java YouTube transcript extractor using YouTube's public unauthenticated InnerTube player endpoint
  * (the same mechanism used by jdepoix/youtube-transcript-api).
  */
+@Slf4j
 final class YouTubeTranscriptExtractor {
     static final int MAX_TRANSCRIPT_CHARS = 45_000;
 
     private static final String ANDROID_CLIENT_VERSION = "20.10.38";
     private static final int ANDROID_SDK_VERSION = 33;
+    private static final int MAX_YOUTUBE_REDIRECTS = 3;
+    private static final String BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    private static final String ANDROID_USER_AGENT =
+            "com.google.android.youtube/" + ANDROID_CLIENT_VERSION + " (Linux; U; Android 13) gzip";
 
     private static final Set<String> YOUTUBE_HOSTS = Set.of(
             "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"
@@ -76,9 +84,9 @@ final class YouTubeTranscriptExtractor {
 
         String watchUrl = "https://www.youtube.com/watch?v=" + videoId;
         try {
-            // Step 1: Fetch watch page to obtain the public INNERTUBE_API_KEY.
-            ContentExtractorService.FetchResponse watchResponse =
-                    httpFetcher.get(URI.create(watchUrl), "text/html");
+            // Step 1: Fetch watch page (following safe YouTube-only redirects) to obtain the public INNERTUBE_API_KEY.
+            ContentExtractorService.FetchResponse watchResponse = getWithSafeYouTubeRedirects(
+                    URI.create(watchUrl), "text/html", BROWSER_USER_AGENT, httpFetcher, publicUriValidator);
             if (watchResponse.statusCode() < 200 || watchResponse.statusCode() >= 300) {
                 throw new IllegalArgumentException(
                         "Couldn't load that YouTube video (HTTP " + watchResponse.statusCode() + ").");
@@ -101,7 +109,7 @@ final class YouTubeTranscriptExtractor {
                     .put("videoId", videoId);
 
             ContentExtractorService.FetchResponse playerResponse =
-                    httpFetcher.postJson(playerUri, requestBody.toString());
+                    httpFetcher.postJson(playerUri, requestBody.toString(), ANDROID_USER_AGENT);
             if (playerResponse.statusCode() < 200 || playerResponse.statusCode() >= 300) {
                 throw new IllegalArgumentException(
                         "YouTube refused the transcript request (HTTP " + playerResponse.statusCode() + ").");
@@ -122,10 +130,10 @@ final class YouTubeTranscriptExtractor {
                     .orElseThrow(() -> new IllegalArgumentException(
                             "That YouTube video doesn't have captions or a transcript available."));
 
-            // Step 3: Strictly validate caption track URL before fetching.
+            // Step 3: Strictly validate caption track URL and follow safe YouTube-only redirects.
             URI captionUri = validateCaptionTrackUri(captionUrl, publicUriValidator);
-            ContentExtractorService.FetchResponse captionResponse =
-                    httpFetcher.get(captionUri, "application/xml,text/xml,*/*");
+            ContentExtractorService.FetchResponse captionResponse = getWithSafeYouTubeRedirects(
+                    captionUri, "application/xml,text/xml,*/*", ANDROID_USER_AGENT, httpFetcher, publicUriValidator);
             if (captionResponse.statusCode() < 200 || captionResponse.statusCode() >= 300) {
                 throw new IllegalArgumentException(
                         "Couldn't download the YouTube transcript (HTTP " + captionResponse.statusCode() + ").");
@@ -162,8 +170,38 @@ final class YouTubeTranscriptExtractor {
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
+            log.warn("Failed to fetch YouTube transcript for video {}", videoId, e);
             throw new IllegalArgumentException("Couldn't fetch a transcript for that YouTube video.");
         }
+    }
+
+    private static ContentExtractorService.FetchResponse getWithSafeYouTubeRedirects(
+            URI initialUri,
+            String acceptHeader,
+            String userAgent,
+            ContentExtractorService.HttpFetcher httpFetcher,
+            Consumer<URI> publicUriValidator) throws IOException, InterruptedException {
+        URI current = initialUri;
+        for (int hop = 0; hop <= MAX_YOUTUBE_REDIRECTS; hop++) {
+            ContentExtractorService.FetchResponse response = httpFetcher.get(current, acceptHeader, userAgent);
+            int status = response.statusCode();
+            boolean redirect = status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+            if (redirect && response.location() != null && !response.location().isBlank()) {
+                if (hop == MAX_YOUTUBE_REDIRECTS) {
+                    throw new IllegalArgumentException("YouTube redirected too many times.");
+                }
+                URI resolved;
+                try {
+                    resolved = current.resolve(response.location().trim());
+                } catch (IllegalArgumentException e) {
+                    throw new IllegalArgumentException("YouTube returned a malformed redirect.");
+                }
+                current = validateCaptionTrackUri(resolved.toASCIIString(), publicUriValidator);
+                continue;
+            }
+            return response;
+        }
+        throw new IllegalArgumentException("YouTube redirected too many times.");
     }
 
     static Optional<String> extractInnertubeApiKey(String watchHtml) {

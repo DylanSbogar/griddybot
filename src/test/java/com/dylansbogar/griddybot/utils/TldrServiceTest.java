@@ -87,10 +87,23 @@ class TldrServiceTest {
         TldrService service = new TldrService(extractor, openRouter);
 
         when(extractor.extractUrl("some text")).thenReturn(Optional.empty());
-        when(openRouter.complete(eq(TldrService.SYSTEM_PROMPT), contains("some text"), eq(ConversationService.SUMMARY_MODEL)))
-                .thenThrow(new RuntimeException("rate limited"));
+        when(openRouter.complete(eq(TldrService.SYSTEM_PROMPT), contains("some text"), eq(TldrService.activeModel())))
+                .thenThrow(new RuntimeException("OpenRouter error (HTTP 429): rate limited"));
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.summarize("some text"));
         assertTrue(ex.getMessage().contains("rate limited"));
+
+        when(openRouter.complete(eq(TldrService.SYSTEM_PROMPT), contains("some text"), eq(TldrService.activeModel())))
+                .thenThrow(new RuntimeException("JSONException: unexpected <html><body>502</body></html>"));
+
+        IllegalArgumentException genericEx = assertThrows(IllegalArgumentException.class, () -> service.summarize("some text"));
+        assertFalse(genericEx.getMessage().contains("<html>"));
+    }
+
+    @Test
+    void resolvesDefaultAndCustomTldrModel() {
+        assertEquals(ConversationService.SUMMARY_MODEL, TldrService.resolveModel(null));
+        assertEquals(ConversationService.SUMMARY_MODEL, TldrService.resolveModel("   "));
+        assertEquals("google/gemini-2.5-flash", TldrService.resolveModel("  google/gemini-2.5-flash  "));
     }
 }
