@@ -1,5 +1,6 @@
 package com.dylansbogar.griddybot.commands;
 
+import com.dylansbogar.griddybot.utils.ContentExtractorService;
 import com.dylansbogar.griddybot.utils.TldrService;
 import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.MessageEmbed;
@@ -58,7 +59,7 @@ class TldrCommandTest {
                         "- Point one\n- Point two",
                         "https://x.com/alice/status/123",
                         "https://pbs.twimg.com/avatar.jpg",
-                        true,
+                        ContentExtractorService.SourceKind.TWITTER,
                         true
                 ));
         when(hook.sendMessageEmbeds(any(MessageEmbed.class))).thenReturn(replyAction);
@@ -83,7 +84,8 @@ class TldrCommandTest {
     @Test
     void buildsPastedTextEmbedWithoutSourceUrl() {
         MessageEmbed embed = TldrCommand.buildEmbed(
-                new TldrService.TldrResult("TL;DR", "- Summary bullet", null, null, false, false),
+                new TldrService.TldrResult("TL;DR", "- Summary bullet", null, null,
+                        ContentExtractorService.SourceKind.WEB, false),
                 "Dylan"
         );
 
@@ -93,6 +95,29 @@ class TldrCommandTest {
         assertEquals("- Summary bullet", embed.getDescription());
         assertNotNull(embed.getFooter());
         assertEquals("Requested by Dylan • Pasted text", embed.getFooter().getText());
+    }
+
+    @Test
+    void buildsYouTubeEmbedWithRedAccentAndThumbnail() {
+        MessageEmbed embed = TldrCommand.buildEmbed(
+                new TldrService.TldrResult(
+                        "How Factorio Works",
+                        "- Explains belts and bots",
+                        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                        "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+                        ContentExtractorService.SourceKind.YOUTUBE,
+                        true
+                ),
+                "Dylan"
+        );
+
+        assertEquals("How Factorio Works", embed.getTitle());
+        assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", embed.getUrl());
+        assertEquals(new Color(0xFF0000), embed.getColor());
+        assertNotNull(embed.getThumbnail());
+        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", embed.getThumbnail().getUrl());
+        assertNotNull(embed.getFooter());
+        assertEquals("Requested by Dylan • youtube.com", embed.getFooter().getText());
     }
 
     @Test

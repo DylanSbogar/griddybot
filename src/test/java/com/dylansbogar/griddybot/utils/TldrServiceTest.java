@@ -32,7 +32,7 @@ class TldrServiceTest {
                         "Big news: servers are finally fixed.",
                         "https://x.com/alice/status/99",
                         "https://pbs.twimg.com/alice.jpg",
-                        true
+                        ContentExtractorService.SourceKind.TWITTER
                 ));
         when(openRouter.complete(
                 eq(TldrService.SYSTEM_PROMPT),

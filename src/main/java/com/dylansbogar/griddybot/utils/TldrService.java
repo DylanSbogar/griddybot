@@ -26,9 +26,17 @@ public class TldrService {
             String summary,
             String sourceUrl,
             String thumbnailUrl,
-            boolean twitter,
+            ContentExtractorService.SourceKind sourceKind,
             boolean link
-    ) {}
+    ) {
+        public boolean twitter() {
+            return sourceKind == ContentExtractorService.SourceKind.TWITTER;
+        }
+
+        public boolean youtube() {
+            return sourceKind == ContentExtractorService.SourceKind.YOUTUBE;
+        }
+    }
 
     public TldrResult summarize(String rawInput) {
         if (rawInput == null || rawInput.isBlank()) {
@@ -40,7 +48,7 @@ public class TldrService {
         String title;
         String sourceUrl = null;
         String thumbnailUrl = null;
-        boolean twitter = false;
+        ContentExtractorService.SourceKind sourceKind = ContentExtractorService.SourceKind.WEB;
         boolean link = url.isPresent();
         String userPrompt;
 
@@ -49,7 +57,7 @@ public class TldrService {
             title = extracted.title();
             sourceUrl = extracted.sourceUrl();
             thumbnailUrl = extracted.thumbnailUrl();
-            twitter = extracted.twitter();
+            sourceKind = extracted.sourceKind();
 
             StringBuilder prompt = new StringBuilder();
             if (title != null && !title.isBlank()) {
@@ -79,7 +87,7 @@ public class TldrService {
                 fitDescription(summary.trim()),
                 sourceUrl,
                 thumbnailUrl,
-                twitter,
+                sourceKind,
                 link
         );
     }

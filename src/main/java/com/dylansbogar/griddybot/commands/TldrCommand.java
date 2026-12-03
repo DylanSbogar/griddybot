@@ -17,6 +17,7 @@ public class TldrCommand extends ListenerAdapter {
     private static final String GRIDDY_ICON_URL =
             "https://cdn-0.skin-tracker.com/images/fnskins/icon/fortnite-get-griddy-emote.png?ezimgfmt=rs:180x180/rscb10/ngcb10/notWebP";
     private static final Color TWITTER_COLOR = new Color(0x1DA1F2);
+    private static final Color YOUTUBE_COLOR = new Color(0xFF0000);
     private static final Color DEFAULT_COLOR = new Color(0x5865F2);
 
     private final TldrService tldrService;
@@ -60,7 +61,8 @@ public class TldrCommand extends ListenerAdapter {
     static MessageEmbed buildEmbed(TldrService.TldrResult result, String requesterName) {
         EmbedBuilder embed = new EmbedBuilder();
         embed.setAuthor("Griddy", null, GRIDDY_ICON_URL);
-        embed.setColor(result.twitter() ? TWITTER_COLOR : DEFAULT_COLOR);
+        Color accent = result.youtube() ? YOUTUBE_COLOR : (result.twitter() ? TWITTER_COLOR : DEFAULT_COLOR);
+        embed.setColor(accent);
 
         String title = (result.title() == null || result.title().isBlank()) ? "TL;DR" : result.title().trim();
         title = truncate(title, MessageEmbed.TITLE_MAX_LENGTH);

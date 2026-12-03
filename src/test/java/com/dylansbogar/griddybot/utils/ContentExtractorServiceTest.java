@@ -31,6 +31,8 @@ class ContentExtractorServiceTest {
                 service.extractUrl("https://gtnhsucks.xyz/user/status/123456/en"));
         assertEquals(Optional.of("https://www.bbc.com/news/article"),
                 service.extractUrl("www.bbc.com/news/article"));
+        assertEquals(Optional.of("https://youtu.be/dQw4w9WgXcQ"),
+                service.extractUrl("youtu.be/dQw4w9WgXcQ"));
 
         assertTrue(service.extractUrl("This is a long pasted rant about something.").isEmpty());
         assertTrue(service.extractUrl("Check this out https://example.com and summarize it").isEmpty());

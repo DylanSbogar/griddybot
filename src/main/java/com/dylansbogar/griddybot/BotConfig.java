@@ -121,7 +121,7 @@ public class BotConfig {
                 Commands.slash("d", "Shortcut for /dailies."),
                 Commands.slash("randomdaily", "Pick a random unfinished game from your list."),
                 Commands.slash("listalldailies", "Show all registered daily games."),
-                Commands.slash("tldr", "Summarize a link (including Twitter/X) or pasted text.")
+                Commands.slash("tldr", "Summarize a link (Twitter/X, YouTube, articles) or pasted text.")
                         .addOption(OptionType.STRING, "content", "A link or text to summarize.", true)
         ).queue();
 

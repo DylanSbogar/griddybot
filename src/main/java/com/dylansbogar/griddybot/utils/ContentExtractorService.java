@@ -38,7 +38,7 @@ public class ContentExtractorService {
             "Mozilla/5.0 (compatible; Griddybot/1.0; +https://github.com/DylanSbogar/griddybot)";
 
     private static final Pattern BARE_URL_PATTERN = Pattern.compile(
-            "^(?:www\\.|(?:mobile\\.)?(?:x\\.com|twitter\\.com|fxtwitter\\.com|vxtwitter\\.com|fixupx\\.com|gtnhsucks\\.xyz)/)\\S+$",
+            "^(?:www\\.|(?:mobile\\.|m\\.)?(?:x\\.com|twitter\\.com|fxtwitter\\.com|vxtwitter\\.com|fixupx\\.com|gtnhsucks\\.xyz|youtube\\.com|youtu\\.be)/)\\S+$",
             Pattern.CASE_INSENSITIVE
     );
 
@@ -59,19 +59,35 @@ public class ContentExtractorService {
     private final HttpFetcher httpFetcher;
     private final HostResolver hostResolver;
 
+    public enum SourceKind {
+        WEB, TWITTER, YOUTUBE
+    }
+
     public record ExtractedContent(
             String title,
             String text,
             String sourceUrl,
             String thumbnailUrl,
-            boolean twitter
-    ) {}
+            SourceKind sourceKind
+    ) {
+        public boolean twitter() {
+            return sourceKind == SourceKind.TWITTER;
+        }
+
+        public boolean youtube() {
+            return sourceKind == SourceKind.YOUTUBE;
+        }
+    }
 
     public record FetchResponse(int statusCode, String contentType, String location, String body) {}
 
     @FunctionalInterface
     interface HttpFetcher {
         FetchResponse get(URI uri, String acceptHeader) throws IOException, InterruptedException;
+
+        default FetchResponse postJson(URI uri, String jsonBody) throws IOException, InterruptedException {
+            throw new UnsupportedOperationException("POST not supported by this test fetcher");
+        }
     }
 
     @FunctionalInterface
@@ -94,22 +110,41 @@ public class ContentExtractorService {
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
 
-        return (uri, acceptHeader) -> {
-            HttpRequest.Builder builder = HttpRequest.newBuilder()
-                    .uri(uri)
-                    .timeout(REQUEST_TIMEOUT)
-                    .header("User-Agent", USER_AGENT)
-                    .GET();
-            if (acceptHeader != null && !acceptHeader.isBlank()) {
-                builder.header("Accept", acceptHeader);
+        return new HttpFetcher() {
+            @Override
+            public FetchResponse get(URI uri, String acceptHeader) throws IOException, InterruptedException {
+                HttpRequest.Builder builder = HttpRequest.newBuilder()
+                        .uri(uri)
+                        .timeout(REQUEST_TIMEOUT)
+                        .header("User-Agent", USER_AGENT)
+                        .GET();
+                if (acceptHeader != null && !acceptHeader.isBlank()) {
+                    builder.header("Accept", acceptHeader);
+                }
+                return send(client, builder.build());
             }
 
-            HttpResponse<InputStream> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
-            String contentType = response.headers().firstValue("content-type").orElse("");
-            String location = response.headers().firstValue("location").orElse(null);
-            String body = readLimitedBody(response.body());
-            return new FetchResponse(response.statusCode(), contentType, location, body);
+            @Override
+            public FetchResponse postJson(URI uri, String jsonBody) throws IOException, InterruptedException {
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(uri)
+                        .timeout(REQUEST_TIMEOUT)
+                        .header("User-Agent", USER_AGENT)
+                        .header("Content-Type", "application/json")
+                        .header("Accept", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
+                        .build();
+                return send(client, request);
+            }
         };
+    }
+
+    private static FetchResponse send(HttpClient client, HttpRequest request) throws IOException, InterruptedException {
+        HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        String contentType = response.headers().firstValue("content-type").orElse("");
+        String location = response.headers().firstValue("location").orElse(null);
+        String body = readLimitedBody(response.body());
+        return new FetchResponse(response.statusCode(), contentType, location, body);
     }
 
     private static String readLimitedBody(InputStream stream) throws IOException {
@@ -176,13 +211,19 @@ public class ContentExtractorService {
             return fetchTwitter(initialUri.toASCIIString());
         }
 
+        Optional<String> youtubeId = YouTubeTranscriptExtractor.extractVideoId(initialUri);
+        if (youtubeId.isPresent()) {
+            return YouTubeTranscriptExtractor.fetch(
+                    youtubeId.get(), httpFetcher, uri -> parseAndValidatePublicUri(uri.toASCIIString()));
+        }
+
         return fetchGenericWebPage(initialUri);
     }
 
     private ExtractedContent fetchTwitter(String twitterUrl) {
         Matcher matcher = TWITTER_STATUS_PATTERN.matcher(twitterUrl);
         if (!matcher.matches()) {
-            return fetchViaJinaReader(twitterUrl, true);
+            return fetchViaJinaReader(twitterUrl, SourceKind.TWITTER);
         }
 
         String screenName = matcher.group(1);
@@ -207,7 +248,7 @@ public class ContentExtractorService {
             // Fall through to Jina Reader fallback.
         }
 
-        return fetchViaJinaReader(twitterUrl, true);
+        return fetchViaJinaReader(twitterUrl, SourceKind.TWITTER);
     }
 
     static Optional<ExtractedContent> parseFxTwitterJson(String jsonBody, String fallbackUrl) {
@@ -343,7 +384,7 @@ public class ContentExtractorService {
                 truncateContent(finalText),
                 canonicalUrl,
                 thumbnail,
-                true
+                SourceKind.TWITTER
         ));
     }
 
@@ -397,9 +438,14 @@ public class ContentExtractorService {
                     URI resolved = currentUri.resolve(response.location().trim());
                     currentUri = parseAndValidatePublicUri(resolved.toASCIIString());
 
-                    // Handle shortlinks like t.co redirecting to a Twitter/X post.
+                    // Handle shortlinks like t.co redirecting to a Twitter/X post or YouTube video.
                     if (TWITTER_STATUS_PATTERN.matcher(currentUri.toASCIIString()).matches()) {
                         return fetchTwitter(currentUri.toASCIIString());
+                    }
+                    Optional<String> redirectedYoutubeId = YouTubeTranscriptExtractor.extractVideoId(currentUri);
+                    if (redirectedYoutubeId.isPresent()) {
+                        return YouTubeTranscriptExtractor.fetch(
+                                redirectedYoutubeId.get(), httpFetcher, uri -> parseAndValidatePublicUri(uri.toASCIIString()));
                     }
                     continue;
                 }
@@ -411,14 +457,14 @@ public class ContentExtractorService {
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception ignored) {
-            return fetchViaJinaReader(currentUri.toASCIIString(), isTwitterHost(currentUri));
+            return fetchViaJinaReader(currentUri.toASCIIString(), sourceKindForHost(currentUri));
         }
 
         String finalUrl = currentUri.toASCIIString();
-        boolean isTwitter = isTwitterHost(currentUri);
+        SourceKind sourceKind = sourceKindForHost(currentUri);
 
         if (response == null || response.statusCode() < 200 || response.statusCode() >= 300) {
-            return fetchViaJinaReader(finalUrl, isTwitter);
+            return fetchViaJinaReader(finalUrl, sourceKind);
         }
 
         String contentType = response.contentType() == null
@@ -433,25 +479,25 @@ public class ContentExtractorService {
                         truncateContent(text),
                         finalUrl,
                         null,
-                        isTwitter
+                        sourceKind
                 );
             }
         }
 
         if (contentType.isEmpty() || contentType.contains("html") || contentType.contains("xml")) {
-            ExtractedContent htmlContent = extractFromHtml(response.body(), finalUrl, isTwitter);
+            ExtractedContent htmlContent = extractFromHtml(response.body(), finalUrl, sourceKind);
             if (htmlContent.text().length() >= MIN_HTML_TEXT_CHARS) {
                 return htmlContent;
             }
             // Sparse HTML often means JS-rendered SPA or bot wall; try Jina Reader fallback.
             try {
-                ExtractedContent fallback = fetchViaJinaReader(finalUrl, isTwitter);
+                ExtractedContent fallback = fetchViaJinaReader(finalUrl, sourceKind);
                 if (fallback.text().length() > htmlContent.text().length()) {
                     String title = !htmlContent.title().isBlank() && !htmlContent.title().equals(currentUri.getHost())
                             ? htmlContent.title()
                             : fallback.title();
                     String thumb = htmlContent.thumbnailUrl() != null ? htmlContent.thumbnailUrl() : fallback.thumbnailUrl();
-                    return new ExtractedContent(title, fallback.text(), finalUrl, thumb, isTwitter);
+                    return new ExtractedContent(title, fallback.text(), finalUrl, thumb, sourceKind);
                 }
             } catch (IllegalArgumentException ignored) {
                 // Keep whatever HTML text we did manage to extract if it's non-empty.
@@ -461,10 +507,10 @@ public class ContentExtractorService {
             }
         }
 
-        return fetchViaJinaReader(finalUrl, isTwitter);
+        return fetchViaJinaReader(finalUrl, sourceKind);
     }
 
-    static ExtractedContent extractFromHtml(String html, String url, boolean twitter) {
+    static ExtractedContent extractFromHtml(String html, String url, SourceKind sourceKind) {
         Document doc = Jsoup.parse(html == null ? "" : html, url);
 
         String title = firstNonBlank(
@@ -504,7 +550,7 @@ public class ContentExtractorService {
                 truncateContent(extracted),
                 url,
                 thumbnail,
-                twitter
+                sourceKind
         );
     }
 
@@ -537,7 +583,7 @@ public class ContentExtractorService {
         return result;
     }
 
-    private ExtractedContent fetchViaJinaReader(String targetUrl, boolean twitter) {
+    private ExtractedContent fetchViaJinaReader(String targetUrl, SourceKind sourceKind) {
         URI jinaUri = URI.create("https://r.jina.ai/" + targetUrl);
         try {
             FetchResponse response = httpFetcher.get(jinaUri, "text/plain");
@@ -545,7 +591,7 @@ public class ContentExtractorService {
                 throw new IllegalArgumentException(
                         "Couldn't fetch readable content from that link (HTTP " + response.statusCode() + ").");
             }
-            return parseJinaReaderResponse(response.body(), targetUrl, twitter);
+            return parseJinaReaderResponse(response.body(), targetUrl, sourceKind);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalArgumentException("Interrupted while fetching that link.");
@@ -557,7 +603,7 @@ public class ContentExtractorService {
         }
     }
 
-    static ExtractedContent parseJinaReaderResponse(String body, String targetUrl, boolean twitter) {
+    static ExtractedContent parseJinaReaderResponse(String body, String targetUrl, SourceKind sourceKind) {
         if (body == null || body.isBlank()) {
             throw new IllegalArgumentException(
                     "Couldn't extract readable text from that link (it may be behind a login wall or paywall).");
@@ -591,7 +637,7 @@ public class ContentExtractorService {
                 truncateContent(content),
                 targetUrl,
                 null,
-                twitter
+                sourceKind
         );
     }
 
@@ -673,9 +719,11 @@ public class ContentExtractorService {
                 || statusCode == 307 || statusCode == 308;
     }
 
-    private static boolean isTwitterHost(URI uri) {
+    private static SourceKind sourceKindForHost(URI uri) {
         String host = uri.getHost();
-        return host != null && TWITTER_HOSTS.contains(host.toLowerCase(Locale.ROOT));
+        return (host != null && TWITTER_HOSTS.contains(host.toLowerCase(Locale.ROOT)))
+                ? SourceKind.TWITTER
+                : SourceKind.WEB;
     }
 
     private static String metaContent(Document doc, String selector) {
@@ -718,13 +766,17 @@ public class ContentExtractorService {
     }
 
     static String truncateContent(String text) {
+        return truncateContent(text, MAX_CONTENT_CHARS);
+    }
+
+    static String truncateContent(String text, int maxChars) {
         if (text == null) {
             return "";
         }
         String normalized = text.trim();
-        if (normalized.length() <= MAX_CONTENT_CHARS) {
+        if (normalized.length() <= maxChars) {
             return normalized;
         }
-        return normalized.substring(0, MAX_CONTENT_CHARS) + "\n...[truncated]";
+        return normalized.substring(0, maxChars) + "\n...[truncated]";
     }
 }
