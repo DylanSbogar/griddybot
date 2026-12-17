@@ -61,18 +61,25 @@ public class AdventEngine {
     public static final int DEFAULT_ATTEMPTS = 3;
 
     /**
-     * Which year of history a given December day draws from:
+     * Which year of history a December day's post draws from. Two posts a day (slot 1 at 9am, slot 2 at 12pm) from
+     * the afternoon of 17 December, ending on Christmas Day:
      * day 1 = 2020 (the opening day; #gtnh only has about a week of 2020), 2-5 = 2021, 6-9 = 2022,
-     * 10-13 = 2023, 14-17 = 2024, 18-23 = 2025, 24-31 = 2026.
+     * 10-13 = 2023, 14-17 (morning) = 2024, 17 (midday)-21 = 2025, 22-25 = 2026.
+     * Days 1-17 ran with one post a day, which is why 17 December is split between two years.
      */
-    public static int yearForDay(int day) {
+    public static int yearFor(int day, int slot) {
         if (day <= 1) return 2020;
         if (day <= 5) return 2021;
         if (day <= 9) return 2022;
         if (day <= 13) return 2023;
-        if (day <= 17) return 2024;
-        if (day <= 23) return 2025;
+        if (day < 17 || (day == 17 && slot <= 1)) return 2024;
+        if (day <= 21) return 2025;
         return 2026;
+    }
+
+    /** The year for a day's first (9am) post. Used by the debug tool's --day option. */
+    public static int yearForDay(int day) {
+        return yearFor(day, 1);
     }
 
     /**
@@ -82,9 +89,9 @@ public class AdventEngine {
     public record Settings(List<String> channelIds, Integer year, Integer day, int attempts, Integer windows,
                            double threshold, double multiBonus, boolean rejectFlagged, boolean showRaw, Long seed) {
 
-        /** The settings the live bot uses for a given December day. */
-        public static Settings daily(List<String> channelIds, int day) {
-            return new Settings(channelIds, yearForDay(day), day, DEFAULT_ATTEMPTS, null, DEFAULT_THRESHOLD,
+        /** The settings the live bot uses for a given December day and post of that day (1 = 9am, 2 = 12pm). */
+        public static Settings daily(List<String> channelIds, int day, int slot) {
+            return new Settings(channelIds, yearFor(day, slot), day, DEFAULT_ATTEMPTS, null, DEFAULT_THRESHOLD,
                     DEFAULT_MULTI_BONUS, false, false, null);
         }
     }

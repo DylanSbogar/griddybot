@@ -10,9 +10,9 @@ import java.util.UUID;
 
 @Repository
 public interface AdventPostRepository extends JpaRepository<AdventPost, UUID> {
-    boolean existsByPostDate(LocalDate postDate);
+    boolean existsByPostDateAndSlot(LocalDate postDate, int slot);
 
-    /** Releases a day that was reserved but whose Discord post failed, so it can be retried. */
+    /** Releases a slot that was reserved but whose Discord post failed, so it can be retried. */
     @Transactional
-    void deleteByPostDate(LocalDate postDate);
+    void deleteByPostDateAndSlot(LocalDate postDate, int slot);
 }

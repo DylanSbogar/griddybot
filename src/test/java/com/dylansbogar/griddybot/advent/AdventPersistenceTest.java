@@ -50,8 +50,8 @@ class AdventPersistenceTest {
     void aSavedPostMakesThatDayCountAsPosted() {
         postRepo.save(post(DEC_1));
 
-        assertThat(postRepo.existsByPostDate(DEC_1)).isTrue();
-        assertThat(postRepo.existsByPostDate(DEC_2)).isFalse();
+        assertThat(postRepo.existsByPostDateAndSlot(DEC_1, 1)).isTrue();
+        assertThat(postRepo.existsByPostDateAndSlot(DEC_2, 1)).isFalse();
     }
 
     @Test
@@ -63,12 +63,51 @@ class AdventPersistenceTest {
     }
 
     @Test
+    void theSameDayCanHoldTheMorningQuoteTheMiddayQuoteAndTheChristmasMessage() {
+        postRepo.saveAndFlush(post(DEC_1));
+        AdventPost midday = post(DEC_1);
+        midday.setSlot(2);
+        postRepo.saveAndFlush(midday);
+        AdventPost christmas = post(DEC_1);
+        christmas.setSlot(3);
+        postRepo.saveAndFlush(christmas);
+
+        assertThat(postRepo.existsByPostDateAndSlot(DEC_1, 2)).isTrue();
+        assertThat(postRepo.existsByPostDateAndSlot(DEC_1, 3)).isTrue();
+        AdventPost secondMidday = post(DEC_1);
+        secondMidday.setSlot(2);
+        assertThatThrownBy(() -> postRepo.saveAndFlush(secondMidday))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void releasingTheMiddaySlotLeavesTheMorningPostAlone() {
+        postRepo.saveAndFlush(post(DEC_1));
+        new DbAdventMemory(postRepo, checkedRepo, DEC_1, 2).recordPosted(new PostedMoment("c1", 5, 6, "m"));
+        postRepo.flush();
+
+        postRepo.deleteByPostDateAndSlot(DEC_1, 2);
+
+        assertThat(postRepo.existsByPostDateAndSlot(DEC_1, 1)).isTrue();
+        assertThat(postRepo.existsByPostDateAndSlot(DEC_1, 2)).isFalse();
+    }
+
+    @Test
+    void theChristmasMessageIsNotAMomentSoItNeverBlocksAWindow() {
+        DbAdventMemory christmas = new DbAdventMemory(postRepo, checkedRepo, LocalDate.of(2026, 12, 25), 3);
+        christmas.recordPosted(new PostedMoment(null, 0, 0, null));
+        postRepo.flush();
+
+        assertThat(christmas.posted()).isEmpty();
+    }
+
+    @Test
     void aReleasedDayCanBePostedAgain() {
         postRepo.saveAndFlush(post(DEC_1));
 
-        postRepo.deleteByPostDate(DEC_1);
+        postRepo.deleteByPostDateAndSlot(DEC_1, 1);
 
-        assertThat(postRepo.existsByPostDate(DEC_1)).isFalse();
+        assertThat(postRepo.existsByPostDateAndSlot(DEC_1, 1)).isFalse();
         postRepo.saveAndFlush(post(DEC_1)); // no longer a duplicate
     }
 
@@ -77,14 +116,14 @@ class AdventPersistenceTest {
         postRepo.saveAndFlush(post(DEC_1));
         postRepo.saveAndFlush(post(DEC_2));
 
-        postRepo.deleteByPostDate(DEC_1);
+        postRepo.deleteByPostDateAndSlot(DEC_1, 1);
 
-        assertThat(postRepo.existsByPostDate(DEC_2)).isTrue();
+        assertThat(postRepo.existsByPostDateAndSlot(DEC_2, 1)).isTrue();
     }
 
     @Test
     void theMemoryReadsBackWhatWasPostedAndChecked() {
-        DbAdventMemory memory = new DbAdventMemory(postRepo, checkedRepo, DEC_1);
+        DbAdventMemory memory = new DbAdventMemory(postRepo, checkedRepo, DEC_1, 1);
 
         memory.recordChecked("c1", 100, 200);
         memory.recordPosted(new PostedMoment("c1", 1_000, 2_000, "https://discord.com/channels/1/2/3"));
@@ -100,7 +139,7 @@ class AdventPersistenceTest {
         // The first run on 1 December saved windows even when the AI call failed. Those rows have no createdAt.
         checkedRepo.saveAndFlush(com.dylansbogar.griddybot.entities.AdventCheckedWindow.builder()
                 .channelId("c1").spanStart(100).spanEnd(200).build());
-        DbAdventMemory memory = new DbAdventMemory(postRepo, checkedRepo, DEC_1);
+        DbAdventMemory memory = new DbAdventMemory(postRepo, checkedRepo, DEC_1, 1);
 
         assertThat(memory.checked()).isEmpty(); // so those windows can be tried again
 
@@ -112,19 +151,19 @@ class AdventPersistenceTest {
 
     @Test
     void recordingAPostStoresTodaysDateSoARestartKnowsItWasPosted() {
-        new DbAdventMemory(postRepo, checkedRepo, DEC_1)
+        new DbAdventMemory(postRepo, checkedRepo, DEC_1, 1)
                 .recordPosted(new PostedMoment("c1", 1_000, 2_000, "https://discord.com/x"));
 
-        assertThat(postRepo.existsByPostDate(DEC_1)).isTrue();
+        assertThat(postRepo.existsByPostDateAndSlot(DEC_1, 1)).isTrue();
     }
 
     @Test
     void theMemoryKeepsEveryDaysPostsSoMomentsAreNeverRepeated() {
-        new DbAdventMemory(postRepo, checkedRepo, DEC_1).recordPosted(new PostedMoment("c1", 1, 2, "a"));
-        new DbAdventMemory(postRepo, checkedRepo, DEC_2).recordPosted(new PostedMoment("c2", 3, 4, "b"));
+        new DbAdventMemory(postRepo, checkedRepo, DEC_1, 1).recordPosted(new PostedMoment("c1", 1, 2, "a"));
+        new DbAdventMemory(postRepo, checkedRepo, DEC_2, 1).recordPosted(new PostedMoment("c2", 3, 4, "b"));
         postRepo.flush();
 
-        assertThat(new DbAdventMemory(postRepo, checkedRepo, LocalDate.of(2026, 12, 3)).posted())
+        assertThat(new DbAdventMemory(postRepo, checkedRepo, LocalDate.of(2026, 12, 3), 1).posted())
                 .containsExactlyInAnyOrder(new PostedMoment("c1", 1, 2, "a"), new PostedMoment("c2", 3, 4, "b"));
     }
 

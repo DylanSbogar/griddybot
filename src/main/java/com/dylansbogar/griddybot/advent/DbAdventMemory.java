@@ -9,22 +9,28 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
-/** The Advent Calendar's memory, kept in Postgres. postDate is the Melbourne date a recorded post is for. */
+/**
+ * The Advent Calendar's memory, kept in Postgres. postDate is the Melbourne date a recorded post is for, and slot which
+ * post of that day it is.
+ */
 public class DbAdventMemory implements AdventMemory {
     private final AdventPostRepository postRepo;
     private final AdventCheckedWindowRepository checkedRepo;
     private final LocalDate postDate;
+    private final int slot;
 
     public DbAdventMemory(AdventPostRepository postRepo, AdventCheckedWindowRepository checkedRepo,
-                          LocalDate postDate) {
+                          LocalDate postDate, int slot) {
         this.postRepo = postRepo;
         this.checkedRepo = checkedRepo;
         this.postDate = postDate;
+        this.slot = slot;
     }
 
     @Override
     public List<PostedMoment> posted() {
         return postRepo.findAll().stream()
+                .filter(p -> p.getChannelId() != null) // the Christmas message quotes nothing
                 .map(p -> new PostedMoment(p.getChannelId(), p.getSpanStart(), p.getSpanEnd(), p.getLink()))
                 .toList();
     }
@@ -49,6 +55,7 @@ public class DbAdventMemory implements AdventMemory {
     public void recordPosted(PostedMoment moment) {
         postRepo.save(AdventPost.builder()
                 .postDate(postDate)
+                .slot(slot)
                 .channelId(moment.channelId())
                 .spanStart(moment.start())
                 .spanEnd(moment.end())
