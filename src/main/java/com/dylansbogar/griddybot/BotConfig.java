@@ -47,6 +47,7 @@ public class BotConfig {
     private final ConversationService conversationService;
     private final DailyService dailyService;
     private final AdventService adventService;
+    private final TldrService tldrService;
 
     private JDA api;
 
@@ -73,6 +74,7 @@ public class BotConfig {
                 new YenCommand(yenService),
                 new RemindMeCommand(reminderRepo),
                 new DailyCommand(dailyService),
+                new TldrCommand(tldrService),
                 new PrettySureCommand());
 
         // The text-content of each slash command, which shows to the user upon typing.
@@ -118,7 +120,9 @@ public class BotConfig {
                 Commands.slash("dailies", "Show the games you have left to do today."),
                 Commands.slash("d", "Shortcut for /dailies."),
                 Commands.slash("randomdaily", "Pick a random unfinished game from your list."),
-                Commands.slash("listalldailies", "Show all registered daily games.")
+                Commands.slash("listalldailies", "Show all registered daily games."),
+                Commands.slash("tldr", "Summarize a link (Twitter/X, YouTube, articles) or pasted text.")
+                        .addOption(OptionType.STRING, "content", "A link or text to summarize.", true)
         ).queue();
 
         return api;

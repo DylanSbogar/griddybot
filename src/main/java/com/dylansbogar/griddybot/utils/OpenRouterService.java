@@ -1,6 +1,8 @@
 package com.dylansbogar.griddybot.utils;
 
+import lombok.extern.slf4j.Slf4j;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import org.springframework.stereotype.Service;
 
@@ -8,12 +10,18 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 
+@Slf4j
 @Service
 public class OpenRouterService {
     private static final String API_URL = "https://openrouter.ai/api/v1/chat/completions";
     private static final String API_KEY = System.getenv("OPENROUTER_API_KEY");
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(45);
+    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(15))
+            .build();
     private String defaultModel = "@preset/brodeys-cringe";
     private String defaultContext = "(Please keep your response under 2000 characters)";
 
@@ -28,6 +36,29 @@ public class OpenRouterService {
 
     public String ask(ConversationHistory history) {
         return ask(history, defaultContext, defaultModel);
+    }
+
+    public String complete(String systemPrompt, String userPrompt, String model) throws Exception {
+        JSONArray messages = new JSONArray();
+        if (systemPrompt != null && !systemPrompt.isBlank()) {
+            messages.put(new JSONObject()
+                    .put("role", "system")
+                    .put("content", systemPrompt));
+        }
+        messages.put(new JSONObject()
+                .put("role", "user")
+                .put("content", userPrompt));
+
+        JSONObject response = callApi(messages, null, model);
+        JSONArray choices = response.optJSONArray("choices");
+        if (choices == null || choices.isEmpty()) {
+            throw new RuntimeException("OpenRouter returned no choices.");
+        }
+        JSONObject message = choices.getJSONObject(0).optJSONObject("message");
+        if (message == null) {
+            throw new RuntimeException("OpenRouter returned no message.");
+        }
+        return extractContent(message);
     }
 
     public String ask(ConversationHistory history, String context, String model) {
@@ -107,12 +138,17 @@ public class OpenRouterService {
     private String extractContent(JSONObject message) {
         String content = message.optString("content", null);
         if (content == null) {
-            throw new RuntimeException("null content in response: " + message);
+            log.warn("OpenRouter returned null content in message: {}", message);
+            throw new RuntimeException("OpenRouter returned an empty response.");
         }
         return content;
     }
 
     private JSONObject callApi(JSONArray messages, JSONArray tools, String modelId) throws Exception {
+        if (API_KEY == null || API_KEY.isBlank()) {
+            throw new RuntimeException("OPENROUTER_API_KEY is not configured.");
+        }
+
         JSONObject body = new JSONObject();
         body.put("model", modelId);
         body.put("messages", messages);
@@ -122,18 +158,32 @@ public class OpenRouterService {
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(API_URL))
+                .timeout(REQUEST_TIMEOUT)
                 .header("Authorization", "Bearer " + API_KEY)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
                 .build();
 
-        HttpResponse<String> response = HttpClient.newHttpClient()
-                .send(request, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+        int status = response.statusCode();
+        String responseBody = response.body() == null ? "" : response.body();
 
-        JSONObject json = new JSONObject(response.body());
+        JSONObject json;
+        try {
+            json = new JSONObject(responseBody);
+        } catch (JSONException e) {
+            log.warn("OpenRouter returned non-JSON body (HTTP {}): {}", status,
+                    responseBody.substring(0, Math.min(300, responseBody.length())));
+            throw new RuntimeException("OpenRouter returned HTTP " + status + ".");
+        }
+
         if (json.has("error")) {
-            String errorMsg = json.getJSONObject("error").optString("message", "unknown error");
-            throw new RuntimeException("OpenRouter error: " + errorMsg);
+            JSONObject errorObj = json.optJSONObject("error");
+            String errorMsg = errorObj != null ? errorObj.optString("message", "unknown error") : json.optString("error", "unknown error");
+            throw new RuntimeException("OpenRouter error (HTTP " + status + "): " + errorMsg);
+        }
+        if (status < 200 || status >= 300) {
+            throw new RuntimeException("OpenRouter returned HTTP " + status + ".");
         }
         return json;
     }
