@@ -154,10 +154,11 @@ public class BotConfig {
     }
 
     /**
-     * The GTNH Advent Calendar: 9am Melbourne time, December only. Melbourne's daylight saving is handled by the
-     * zone (December is AEDT). It runs hourly until 8pm as a retry (it does nothing once today is posted), and once
-     * at startup in case the bot was down at 9am. It runs off the scheduler thread because picking a quote takes
-     * minutes and would otherwise delay the other scheduled jobs.
+     * The GTNH Advent Calendar, 1-25 December: quotes at 9am and 12pm Melbourne time, and a Christmas message at 6pm
+     * on the 25th. Melbourne's daylight saving is handled by the zone (December is AEDT). The hourly ticks from 9am
+     * to 8pm both post each one when its time comes and retry it if it failed (a tick does nothing once everything due
+     * is posted); it also runs once at startup in case the bot was down. It runs off the scheduler thread because
+     * picking a quote takes minutes and would otherwise delay the other scheduled jobs.
      */
     @Scheduled(cron = "0 0 9-20 * * *", zone = "Australia/Melbourne")
     public void postAdventCalendar() {

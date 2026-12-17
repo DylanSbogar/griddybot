@@ -52,9 +52,22 @@ class AdventEngineTest {
         assertThat(AdventEngine.yearForDay(14)).isEqualTo(2024);
         assertThat(AdventEngine.yearForDay(17)).isEqualTo(2024);
         assertThat(AdventEngine.yearForDay(18)).isEqualTo(2025);
-        assertThat(AdventEngine.yearForDay(23)).isEqualTo(2025);
+        assertThat(AdventEngine.yearForDay(21)).isEqualTo(2025);
+        assertThat(AdventEngine.yearForDay(22)).isEqualTo(2026);
+        assertThat(AdventEngine.yearForDay(25)).isEqualTo(2026);
         assertThat(AdventEngine.yearForDay(24)).isEqualTo(2026);
         assertThat(AdventEngine.yearForDay(31)).isEqualTo(2026);
+    }
+
+    @Test
+    void theSeventeenthsMiddayPostStartsTheLatestYears() {
+        // Days 1-17 ran one post a day; from the 17th's 12pm post the calendar moves on to 2025 and 2026.
+        assertThat(AdventEngine.yearFor(17, 1)).isEqualTo(2024);
+        assertThat(AdventEngine.yearFor(17, 2)).isEqualTo(2025);
+        assertThat(AdventEngine.yearFor(21, 2)).isEqualTo(2025);
+        assertThat(AdventEngine.yearFor(22, 1)).isEqualTo(2026);
+        assertThat(AdventEngine.yearFor(25, 2)).isEqualTo(2026);
+        assertThat(AdventEngine.Settings.daily(List.of("c"), 17, 2).year()).isEqualTo(2025);
     }
 
     // ---- picking a winner ---------------------------------------------------------------------------------------
