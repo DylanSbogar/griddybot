@@ -48,6 +48,7 @@ public class BotConfig {
     private final DailyService dailyService;
     private final AdventService adventService;
     private final TldrService tldrService;
+    private final DrinkService drinkService;
 
     private JDA api;
 
@@ -75,6 +76,7 @@ public class BotConfig {
                 new RemindMeCommand(reminderRepo),
                 new DailyCommand(dailyService),
                 new TldrCommand(tldrService),
+                new DrinkCommand(drinkService),
                 new PrettySureCommand());
 
         // The text-content of each slash command, which shows to the user upon typing.
@@ -122,7 +124,13 @@ public class BotConfig {
                 Commands.slash("randomdaily", "Pick a random unfinished game from your list."),
                 Commands.slash("listalldailies", "Show all registered daily games."),
                 Commands.slash("tldr", "Summarize a link (Twitter/X, YouTube, articles) or pasted text.")
-                        .addOption(OptionType.STRING, "content", "A link or text to summarize.", true)
+                        .addOption(OptionType.STRING, "content", "A link or text to summarize.", true),
+                Commands.slash("crack", "Crack open a cold one and bump your drink counter.")
+                        .addOption(OptionType.STRING, "drink", "The drink you're cracking open (e.g. Pepsi).", true, true),
+                Commands.slash("drinks", "View drink counters and leaderboards.")
+                        .addOption(OptionType.STRING, "drink", "Filter by a specific drink.", false, true)
+                        .addOption(OptionType.USER, "user", "View a specific user's drink counter.", false),
+                Commands.slash("undocrack", "Undo your most recent drink crack.")
         ).queue();
 
         return api;
